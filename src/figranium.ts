@@ -5,6 +5,32 @@
 import { z } from "zod";
 
 export const FIGRANIUM_TIMEOUT_MS = Number(process.env.FIGRANIUM_TIMEOUT_MS ?? 120_000);
+export const FIGRANIUM_CIRCUIT_FAILURE_THRESHOLD = 2;
+export const FIGRANIUM_CIRCUIT_COOLDOWN_MS = 3 * 60_000;
+
+let consecutiveFailures = 0;
+let circuitOpenUntil = 0;
+
+export function isFigraniumCircuitOpen(now = Date.now()): boolean {
+  return circuitOpenUntil > now;
+}
+
+export function resetFigraniumCircuitBreaker(): void {
+  consecutiveFailures = 0;
+  circuitOpenUntil = 0;
+}
+
+function recordFigraniumFailure(now = Date.now()): void {
+  consecutiveFailures += 1;
+  if (consecutiveFailures >= FIGRANIUM_CIRCUIT_FAILURE_THRESHOLD) {
+    circuitOpenUntil = now + FIGRANIUM_CIRCUIT_COOLDOWN_MS;
+  }
+}
+
+function recordFigraniumSuccess(): void {
+  consecutiveFailures = 0;
+  circuitOpenUntil = 0;
+}
 
 export const FigraniumEnvelopeSchema = z
   .object({
@@ -178,7 +204,9 @@ export async function figraniumHealth(): Promise<{ ok: boolean; status?: string;
       raw && typeof raw === "object" && "status" in raw
         ? String((raw as { status?: unknown }).status ?? "")
         : "";
-    return { ok: response.ok && status === "ok", status: status || undefined, raw };
+    const ok = response.ok && status === "ok";
+    if (ok) recordFigraniumSuccess();
+    return { ok, status: status || undefined, raw };
   } catch {
     return { ok: false };
   }
@@ -197,6 +225,13 @@ export async function figraniumRunTask<T = unknown>(
     return { kind: "unavailable", message: "Figranium is not configured" };
   }
 
+  if (isFigraniumCircuitOpen()) {
+    return {
+      kind: "retryable_error",
+      message: "Figranium circuit breaker open after repeated network/timeout failures"
+    };
+  }
+
   const body: Record<string, unknown> = {};
   if (options.variables) body.variables = options.variables;
   if (options.webhookUrl) body.webhookUrl = options.webhookUrl;
@@ -213,6 +248,9 @@ export async function figraniumRunTask<T = unknown>(
       timeoutMs: options.timeoutMs ?? FIGRANIUM_TIMEOUT_MS
     });
   } catch (error) {
+    if (!options.signal?.aborted) {
+      recordFigraniumFailure();
+    }
     if (isTimeoutOrAbort(error) || isNetworkReset(error)) {
       return {
         kind: "retryable_error",
@@ -226,8 +264,13 @@ export async function figraniumRunTask<T = unknown>(
   }
 
   if (!response.ok) {
+    if (response.status >= 500) {
+      recordFigraniumFailure();
+    }
     return classifyHttpFailure(response.status);
   }
+
+  recordFigraniumSuccess();
 
   const raw: unknown = await response.json().catch(() => null);
   const envelopeParsed = FigraniumEnvelopeSchema.safeParse(raw);

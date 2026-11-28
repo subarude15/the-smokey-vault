@@ -7,7 +7,8 @@ import {
   figraniumHealth,
   figraniumRunTask,
   getFigraniumBaseUrl,
-  isFigraniumConfigured
+  isFigraniumConfigured,
+  resetFigraniumCircuitBreaker
 } from "./figranium.js";
 
 const originalFetch = globalThis.fetch;
@@ -32,6 +33,7 @@ function restoreEnv() {
 }
 
 afterEach(() => {
+  resetFigraniumCircuitBreaker();
   restoreEnv();
 });
 
