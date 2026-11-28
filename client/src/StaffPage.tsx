@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, CircleAlert, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react";
 import { api } from "./api";
 import { ImageField } from "./ImageField";
 import { MAX_STAFF_BIO, MAX_STAFF_NAME, MAX_STAFF_ROLE, STAFF_ROLE_SUGGESTIONS, type StaffMember } from "./catalog";
@@ -21,6 +21,67 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<Draft>(EMPTY_DRAFT);
+  const [lightboxId, setLightboxId] = useState<number | null>(null);
+  const lightboxRef = useRef<HTMLDivElement>(null);
+  const lightboxTriggerRef = useRef<HTMLElement | null>(null);
+  const lightboxWasOpenRef = useRef(false);
+
+  const photoMembers = crew.filter((member) => Boolean(member.image_url));
+  const lightboxIndex = lightboxId === null ? -1 : photoMembers.findIndex((member) => member.id === lightboxId);
+  const activePhoto = lightboxIndex >= 0 ? photoMembers[lightboxIndex] : null;
+  const lightboxOpen = Boolean(activePhoto);
+
+  const closeLightbox = useCallback(() => {
+    setLightboxId(null);
+  }, []);
+
+  useEffect(() => {
+    if (lightboxOpen) {
+      lightboxWasOpenRef.current = true;
+      lightboxRef.current?.querySelector<HTMLElement>(".lightbox-close")?.focus();
+      return;
+    }
+    if (lightboxWasOpenRef.current) {
+      lightboxWasOpenRef.current = false;
+      const trigger = lightboxTriggerRef.current;
+      lightboxTriggerRef.current = null;
+      if (trigger?.isConnected) trigger.focus();
+    }
+  }, [lightboxOpen]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        closeLightbox();
+      } else if (e.key === "ArrowLeft" && lightboxIndex > 0) {
+        setLightboxId(photoMembers[lightboxIndex - 1].id);
+      } else if (e.key === "ArrowRight" && lightboxIndex >= 0 && lightboxIndex < photoMembers.length - 1) {
+        setLightboxId(photoMembers[lightboxIndex + 1].id);
+      } else if (e.key === "Tab" && lightboxRef.current) {
+        const focusables = Array.from(
+          lightboxRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), [href], [tabindex]:not([tabindex='-1'])")
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const activeEl = document.activeElement;
+        const insideDialog = activeEl instanceof HTMLElement && lightboxRef.current.contains(activeEl);
+        if (!insideDialog) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && activeEl === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && activeEl === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightboxOpen, lightboxIndex, photoMembers, closeLightbox]);
 
   const load = useCallback(() => {
     api<{ staff: StaffMember[] }>("/staff")
@@ -76,6 +137,7 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
     if (!confirm(`Remove ${member.name} from the crew?`)) return;
     try {
       await api(`/staff/${member.id}`, { method: "DELETE" });
+      if (lightboxId === member.id) setLightboxId(null);
       setNotice(`${member.name} removed`);
       load();
     } catch (err) {
@@ -137,8 +199,22 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
               <button type="button" className="secondary" onClick={() => setEditingId(null)}>Cancel</button>
             </div>
           </div> : <>
-            <div className="crew-portrait">
-              {member.image_url ? <img src={member.image_url} alt={member.name}/> : <span className="crew-initials">{initials(member.name)}</span>}
+            <div className={`crew-portrait${member.image_url ? "" : " crew-portrait-empty"}`}>
+              {member.image_url ? (
+                <button
+                  type="button"
+                  className="crew-portrait-button"
+                  onClick={(e) => {
+                    lightboxTriggerRef.current = e.currentTarget;
+                    setLightboxId(member.id);
+                  }}
+                  aria-label={`View full photo of ${member.name}`}
+                >
+                  <img src={member.image_url} alt={member.name}/>
+                </button>
+              ) : (
+                <span className="crew-initials">{initials(member.name)}</span>
+              )}
             </div>
             <div className="crew-body">
               <h3>{member.name}</h3>
@@ -154,6 +230,51 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
           </>}
         </article>
       ))}</div>}
+
+    {activePhoto && (
+      <div
+        ref={lightboxRef}
+        className="modal-backdrop gallery-lightbox"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${activePhoto.name} photo`}
+        onClick={(e) => { if (e.target === e.currentTarget) closeLightbox(); }}
+      >
+        <button type="button" className="icon-button lightbox-close" onClick={closeLightbox} aria-label="Close"><X/></button>
+        {lightboxIndex > 0 && (
+          <button
+            type="button"
+            className="icon-button lightbox-nav prev"
+            onClick={() => setLightboxId(photoMembers[lightboxIndex - 1].id)}
+            aria-label="Previous"
+          >
+            <ChevronLeft/>
+          </button>
+        )}
+        {lightboxIndex < photoMembers.length - 1 && (
+          <button
+            type="button"
+            className="icon-button lightbox-nav next"
+            onClick={() => setLightboxId(photoMembers[lightboxIndex + 1].id)}
+            aria-label="Next"
+          >
+            <ChevronRight/>
+          </button>
+        )}
+        <figure className="lightbox-stage">
+          <img src={activePhoto.image_url} alt={activePhoto.name}/>
+          <figcaption>
+            <div className="crew-lightbox-caption">
+              <div className="crew-lightbox-heading">
+                <strong>{activePhoto.name}</strong>
+                {activePhoto.role ? <span className="crew-role">{activePhoto.role}</span> : null}
+              </div>
+              {activePhoto.bio ? <p className="crew-lightbox-bio">{activePhoto.bio}</p> : null}
+            </div>
+          </figcaption>
+        </figure>
+      </div>
+    )}
 
     {notice && <div className="toast" onAnimationEnd={() => setNotice("")}>{notice}</div>}
   </>;
