@@ -24,6 +24,7 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
   const [lightboxId, setLightboxId] = useState<number | null>(null);
   const lightboxRef = useRef<HTMLDivElement>(null);
   const lightboxTriggerRef = useRef<HTMLElement | null>(null);
+  const lightboxWasOpenRef = useRef(false);
 
   const photoMembers = crew.filter((member) => Boolean(member.image_url));
   const lightboxIndex = lightboxId === null ? -1 : photoMembers.findIndex((member) => member.id === lightboxId);
@@ -35,13 +36,17 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
   }, []);
 
   useEffect(() => {
-    if (!lightboxOpen) return;
-    lightboxRef.current?.querySelector<HTMLElement>(".lightbox-close")?.focus();
-    return () => {
+    if (lightboxOpen) {
+      lightboxWasOpenRef.current = true;
+      lightboxRef.current?.querySelector<HTMLElement>(".lightbox-close")?.focus();
+      return;
+    }
+    if (lightboxWasOpenRef.current) {
+      lightboxWasOpenRef.current = false;
       const trigger = lightboxTriggerRef.current;
       lightboxTriggerRef.current = null;
       if (trigger?.isConnected) trigger.focus();
-    };
+    }
   }, [lightboxOpen]);
 
   useEffect(() => {
@@ -60,10 +65,15 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
+        const activeEl = document.activeElement;
+        const insideDialog = activeEl instanceof HTMLElement && lightboxRef.current.contains(activeEl);
+        if (!insideDialog) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        } else if (e.shiftKey && activeEl === first) {
           e.preventDefault();
           last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && activeEl === last) {
           e.preventDefault();
           first.focus();
         }
