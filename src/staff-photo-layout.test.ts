@@ -23,4 +23,6 @@ test("StaffPage supports tapping crew photos to open an accessible lightbox with
   assert.match(staffPageTsx, /e\.key === "Escape"/);
   assert.match(staffPageTsx, /e\.key === "ArrowLeft"/);
   assert.match(staffPageTsx, /e\.key === "ArrowRight"/);
+  assert.match(staffPageTsx, /e\.key === "Tab"/);
+  assert.match(staffPageTsx, /lightboxTriggerRef/);
 });

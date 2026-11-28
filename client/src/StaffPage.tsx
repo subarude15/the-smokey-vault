@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, Pencil, Plus, Save, Trash2, Users, X } from "lucide-react";
 import { api } from "./api";
 import { ImageField } from "./ImageField";
@@ -22,25 +22,56 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editDraft, setEditDraft] = useState<Draft>(EMPTY_DRAFT);
   const [lightboxId, setLightboxId] = useState<number | null>(null);
+  const lightboxRef = useRef<HTMLDivElement>(null);
+  const lightboxTriggerRef = useRef<HTMLElement | null>(null);
 
   const photoMembers = crew.filter((member) => Boolean(member.image_url));
   const lightboxIndex = lightboxId === null ? -1 : photoMembers.findIndex((member) => member.id === lightboxId);
   const activePhoto = lightboxIndex >= 0 ? photoMembers[lightboxIndex] : null;
+  const lightboxOpen = Boolean(activePhoto);
+
+  const closeLightbox = useCallback(() => {
+    setLightboxId(null);
+  }, []);
 
   useEffect(() => {
-    if (lightboxId === null) return;
+    if (!lightboxOpen) return;
+    lightboxRef.current?.querySelector<HTMLElement>(".lightbox-close")?.focus();
+    return () => {
+      const trigger = lightboxTriggerRef.current;
+      lightboxTriggerRef.current = null;
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [lightboxOpen]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setLightboxId(null);
+        closeLightbox();
       } else if (e.key === "ArrowLeft" && lightboxIndex > 0) {
         setLightboxId(photoMembers[lightboxIndex - 1].id);
       } else if (e.key === "ArrowRight" && lightboxIndex >= 0 && lightboxIndex < photoMembers.length - 1) {
         setLightboxId(photoMembers[lightboxIndex + 1].id);
+      } else if (e.key === "Tab" && lightboxRef.current) {
+        const focusables = Array.from(
+          lightboxRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), [href], [tabindex]:not([tabindex='-1'])")
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxId, lightboxIndex, photoMembers]);
+  }, [lightboxOpen, lightboxIndex, photoMembers, closeLightbox]);
 
   const load = useCallback(() => {
     api<{ staff: StaffMember[] }>("/staff")
@@ -163,7 +194,10 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
                 <button
                   type="button"
                   className="crew-portrait-button"
-                  onClick={() => setLightboxId(member.id)}
+                  onClick={(e) => {
+                    lightboxTriggerRef.current = e.currentTarget;
+                    setLightboxId(member.id);
+                  }}
                   aria-label={`View full photo of ${member.name}`}
                 >
                   <img src={member.image_url} alt={member.name}/>
@@ -189,13 +223,14 @@ export function StaffPage({ admin, keeperName }: { admin: boolean; keeperName: s
 
     {activePhoto && (
       <div
+        ref={lightboxRef}
         className="modal-backdrop gallery-lightbox"
         role="dialog"
         aria-modal="true"
         aria-label={`${activePhoto.name} photo`}
-        onClick={(e) => { if (e.target === e.currentTarget) setLightboxId(null); }}
+        onClick={(e) => { if (e.target === e.currentTarget) closeLightbox(); }}
       >
-        <button type="button" className="icon-button lightbox-close" onClick={() => setLightboxId(null)} aria-label="Close"><X/></button>
+        <button type="button" className="icon-button lightbox-close" onClick={closeLightbox} aria-label="Close"><X/></button>
         {lightboxIndex > 0 && (
           <button
             type="button"
