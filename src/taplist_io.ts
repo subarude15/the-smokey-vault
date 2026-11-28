@@ -3,6 +3,7 @@
  * Enabled only when TAPLIST_IO_VENUE and TAPLIST_IO_API_TOKEN are set.
  * Never logs or exposes credentials; localizes artwork and preserves Keeper notes.
  */
+import { TAP_COUNT } from "./catalog.js";
 import { db, getSetting, setSetting } from "./db.js";
 import { isLocalImagePath, localizeImage } from "./images.js";
 
@@ -224,7 +225,7 @@ export type MappedTapRow = {
 
 export function mapTaplistIoTap(tap: TaplistIoTap): MappedTapRow | null {
   const num = Number(tap.number ?? tap.current_keg?.current_tap_number);
-  if (!Number.isInteger(num) || num <= 0) return null;
+  if (!Number.isInteger(num) || num < 1 || num > TAP_COUNT) return null;
 
   const keg = tap.current_keg;
   const bev = keg?.beverage;
@@ -352,12 +353,15 @@ export function upsertMappedTap(mapped: MappedTapRow): { action: "inserted" | "u
       sameBeer && isLocalImagePath(existingImg)
         ? existingImg
         : mapped.image_url;
+    const nextFlavors = sameBeer ? (typeof existing.flavors === "string" ? existing.flavors : "[]") : "[]";
+    const nextBaseIngredient = sameBeer ? text(existing.base_ingredient) : "";
 
     db.prepare(`
       UPDATE taps
       SET keg_size_l = ?, remaining_l = ?, source_type = ?, brewery_batch = ?,
           style = ?, abv = ?, ibu = ?, tapped_date = ?, maker = ?,
-          tasting_notes = ?, tags = ?, image_url = ?, updated_at = CURRENT_TIMESTAMP
+          tasting_notes = ?, tags = ?, flavors = ?, base_ingredient = ?,
+          image_url = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
       mapped.keg_size_l,
@@ -371,6 +375,8 @@ export function upsertMappedTap(mapped: MappedTapRow): { action: "inserted" | "u
       mapped.maker,
       mapped.tasting_notes,
       mapped.tags,
+      nextFlavors,
+      nextBaseIngredient,
       nextImageUrl,
       existing.id
     );
@@ -470,7 +476,8 @@ export async function syncTapsFromTaplistIo(options: {
         db.prepare(`
           UPDATE taps
           SET brewery_batch = '', remaining_l = 0, style = '', abv = 0, ibu = 0,
-              maker = '', tasting_notes = '', tags = '[]', image_url = '',
+              tapped_date = NULL, maker = '', tasting_notes = '', tags = '[]',
+              flavors = '[]', base_ingredient = '', image_url = '',
               source_type = 'Commercial', updated_at = CURRENT_TIMESTAMP
           WHERE id = ?
         `).run(row.id);

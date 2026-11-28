@@ -160,6 +160,15 @@ test("mapTaplistIoTap maps homebrew, commercial cider, keg volumes, tags, and ig
     }
   })!;
   assert.equal(nullBothVolumes.remaining_l, 19);
+
+  // Handles beyond TAP_COUNT (7) are ignored to preserve the 1–7 invariant
+  assert.equal(
+    mapTaplistIoTap({
+      number: 8,
+      current_keg: { status: "on_tap", beverage: { name: "Out of Range" } }
+    }),
+    null
+  );
 });
 
 test("syncTapsFromTaplistIo upserts active taps, localizes artwork, preserves Keeper notes & same-beer local image, and clears stale handles", async () => {
@@ -176,11 +185,14 @@ test("syncTapsFromTaplistIo upserts active taps, localizes artwork, preserves Ke
       image_url = excluded.image_url
   `).run();
   db.prepare(`
-    INSERT INTO taps (tap_number, brewery_batch, keg_size_l, remaining_l, source_type)
-    VALUES (6, 'Old Stale Beer', 19, 12, 'Commercial')
+    INSERT INTO taps (tap_number, brewery_batch, keg_size_l, remaining_l, source_type, tapped_date, flavors, base_ingredient)
+    VALUES (6, 'Old Stale Beer', 19, 12, 'Commercial', '2026-01-01', '["Citrus"]', '2-Row')
     ON CONFLICT(tap_number) DO UPDATE SET
       brewery_batch = excluded.brewery_batch,
-      remaining_l = excluded.remaining_l
+      remaining_l = excluded.remaining_l,
+      tapped_date = excluded.tapped_date,
+      flavors = excluded.flavors,
+      base_ingredient = excluded.base_ingredient
   `).run();
 
   let authHeader = "";
@@ -218,6 +230,9 @@ test("syncTapsFromTaplistIo upserts active taps, localizes artwork, preserves Ke
   const tap6 = db.prepare("SELECT * FROM taps WHERE tap_number = 6").get() as Record<string, unknown>;
   assert.equal(tap6.brewery_batch, "");
   assert.equal(tap6.remaining_l, 0);
+  assert.equal(tap6.tapped_date, null);
+  assert.equal(tap6.flavors, "[]");
+  assert.equal(tap6.base_ingredient, "");
 
   // Subsequent non-forced call within 5-minute TTL is skipped
   const second = await syncTapsFromTaplistIo({
