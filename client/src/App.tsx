@@ -328,6 +328,7 @@ type HouseInfo = {
   keeperName: string;
   defaultPinHint: boolean;
   brewfatherConfigured: boolean;
+  taplistIoConfigured: boolean;
   colaConfigured: boolean;
   aiConfigured: boolean;
   enabledTabs: EnabledTabs;
@@ -337,6 +338,7 @@ const EMPTY_HOUSE: HouseInfo = {
   keeperName: DEFAULT_KEEPER_NAME,
   defaultPinHint: false,
   brewfatherConfigured: false,
+  taplistIoConfigured: false,
   colaConfigured: false,
   aiConfigured: false,
   enabledTabs: DEFAULT_ENABLED_TABS,
@@ -489,6 +491,7 @@ export default function App() {
         keeperName: String(values.keeperName ?? DEFAULT_KEEPER_NAME),
         defaultPinHint: Boolean(values.defaultPinHint),
         brewfatherConfigured: Boolean(values.brewfatherConfigured),
+        taplistIoConfigured: Boolean(values.taplistIoConfigured),
         colaConfigured: Boolean(values.colaConfigured),
         aiConfigured: Boolean(values.aiConfigured),
         enabledTabs: parseEnabledTabs(values.enabled_tabs),
@@ -1642,7 +1645,7 @@ function Inventory({ module, admin, scanDraft, finishScanReview, openScanner, op
   /** Safety net: keep/return the user on this module's collection after closing detail. */
   ensureCollection?: () => void;
 }) {
-  const { brewfatherConfigured } = useHouse();
+  const { brewfatherConfigured, taplistIoConfigured } = useHouse();
   const [items,setItems] = useState<Item[]>([]);
   const [search,setSearch] = useState("");
   const [editing,setEditing] = useState<Item | null | undefined>();
@@ -1680,6 +1683,18 @@ function Inventory({ module, admin, scanDraft, finishScanReview, openScanner, op
     if (syncError) setLoadError(syncError);
     setSyncing(false);
   }, [load]);
+  const syncFromTaplistIo = useCallback(async (force = false) => {
+    setSyncing(true);
+    let syncError = "";
+    try {
+      await api("/taps/sync", { method: "POST", body: JSON.stringify({ force }) });
+    } catch (err) {
+      if (force) syncError = err instanceof Error ? err.message : "Could not sync Taplist.io.";
+    }
+    await load();
+    if (syncError) setLoadError(syncError);
+    setSyncing(false);
+  }, [load]);
   const openBottleDetail = useCallback((item: Item, originModuleId: string = module.id) => {
     detailOriginRef.current = resolveDetailBackTarget(originModuleId, module.id);
     savedScrollRef.current = window.scrollY;
@@ -1703,8 +1718,9 @@ function Inventory({ module, admin, scanDraft, finishScanReview, openScanner, op
     // Load collection data. Do NOT clear card-opened viewing when openItem is absent —
     // that wiped in-collection detail whenever load identity refreshed.
     if (admin && module.id === "brews" && brewfatherConfigured) void syncFromBrewfather(false);
+    else if (admin && module.id === "taps" && taplistIoConfigured) void syncFromTaplistIo(false);
     else void load();
-  }, [admin, module.id, brewfatherConfigured, load, syncFromBrewfather]);
+  }, [admin, module.id, brewfatherConfigured, taplistIoConfigured, load, syncFromBrewfather, syncFromTaplistIo]);
   useEffect(() => {
     if (!openItem) return;
     openBottleDetail(openItem, module.id);
@@ -1873,8 +1889,10 @@ function Inventory({ module, admin, scanDraft, finishScanReview, openScanner, op
             : filtered;
   const canFind = ["spirits","packaged_beer","wines","taps","brews"].includes(module.id);
   const brewfatherReady = admin && module.id === "brews" && brewfatherConfigured;
+  const taplistIoReady = admin && module.id === "taps" && taplistIoConfigured;
   const emptyActions = admin ? <>
     {brewfatherReady && <button className="secondary" disabled={syncing} onClick={() => void syncFromBrewfather(true)}><RefreshCw size={17}/> {syncing ? "Syncing…" : "Sync from Brewfather"}</button>}
+    {taplistIoReady && <button className="secondary" disabled={syncing} onClick={() => void syncFromTaplistIo(true)}><RefreshCw size={17}/> {syncing ? "Syncing…" : "Sync from Taplist.io"}</button>}
     {canFind && <button className="secondary" onClick={() => setFinderOpen(true)}><Search size={17}/> {findBeerLabel(module.id)}</button>}
     <button className="primary" onClick={() => setEditing(null)}><Plus/> Add {module.singular}</button>
     <button className="secondary" onClick={openScanner}><Search size={17}/> Scan bottle</button>
@@ -1918,6 +1936,7 @@ function Inventory({ module, admin, scanDraft, finishScanReview, openScanner, op
       <label className="search"><Search/><input value={search} onChange={(e)=>setSearch(e.target.value)} placeholder={`Filter ${module.label.toLowerCase()}…`}/></label>
       {admin && <div className="toolbar-actions">
         {brewfatherReady && <button className="secondary" disabled={syncing} onClick={() => void syncFromBrewfather(true)}><RefreshCw size={17}/> {syncing ? "Syncing…" : "Sync now"}</button>}
+        {taplistIoReady && <button className="secondary" disabled={syncing} onClick={() => void syncFromTaplistIo(true)}><RefreshCw size={17}/> {syncing ? "Syncing…" : "Sync Taplist.io"}</button>}
         {canFind && <button className="secondary" onClick={() => setFinderOpen(true)}><Search size={17}/> {findBeerLabel(module.id)}</button>}
         {module.id !== "taps" && <button className="primary" onClick={() => setEditing(null)}><Plus/> Add {module.singular}</button>}
       </div>}

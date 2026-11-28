@@ -103,6 +103,7 @@ import {
   type ScanSessionUndo
 } from "./scan-session.js";
 import { BrewfatherError, isBrewfatherConfigured, syncBrews } from "./brewfather.js";
+import { TaplistIoError, isTaplistIoConfigured, syncTapsFromTaplistIo } from "./taplist_io.js";
 import {
   createBrewRecipe,
   createBrewRecipeSchema,
@@ -309,6 +310,7 @@ app.get("/api/house", { schema: { tags: ["System"], summary: "Public house name,
     keeperName: keeperName(),
     defaultPinHint: showPinHint && verifyPin(process.env.DEFAULT_PIN ?? "1234"),
     brewfatherConfigured: isBrewfatherConfigured(),
+    taplistIoConfigured: isTaplistIoConfigured(),
     colaConfigured: isColaConfigured(),
     aiConfigured: ai.provider === "ollama" || Boolean(ai.key),
     ...publicSettings(),
@@ -601,6 +603,11 @@ function withInventoryDisplayFields(
 app.get<{ Params: { table: string } }>("/api/inventory/:table", async (request, reply) => {
   if (!publicTables.has(request.params.table)) return reply.code(404).send({ error: "Unknown module" });
   const table = request.params.table;
+  if (table === "taps" && isTaplistIoConfigured() && process.env.SMOKEY_TEST_NO_LISTEN !== "1") {
+    void syncTapsFromTaplistIo({ force: false }).catch((error) => {
+      app.log.warn({ error }, "Background Taplist.io tap sync failed");
+    });
+  }
   const admin = isAdmin(request.headers.authorization);
   const rows = (table === "cocktails"
     ? listActiveCocktails("id")
@@ -817,6 +824,17 @@ app.post<{ Body: { force?: boolean } }>("/api/brews/sync", async (request, reply
   } catch (error) {
     const status = error instanceof BrewfatherError ? error.statusCode : 502;
     return reply.code(status).send({ error: error instanceof Error ? error.message : "Could not sync Brewfather" });
+  }
+});
+
+app.post<{ Body: { force?: boolean } }>("/api/taps/sync", async (request, reply) => {
+  if (requireAdmin(request, reply)) return;
+  if (!isTaplistIoConfigured()) return reply.code(400).send({ error: "Taplist.io is not configured" });
+  try {
+    return await syncTapsFromTaplistIo({ force: Boolean(request.body?.force) });
+  } catch (error) {
+    const status = error instanceof TaplistIoError ? error.statusCode : 502;
+    return reply.code(status).send({ error: error instanceof Error ? error.message : "Could not sync Taplist.io" });
   }
 });
 
@@ -2621,6 +2639,7 @@ app.get("/api/settings", async (request, reply) => {
   return {
     ...settings,
     brewfatherConfigured: isBrewfatherConfigured(),
+    taplistIoConfigured: isTaplistIoConfigured(),
     enabledTabs: parseEnabledTabs(settings.enabled_tabs),
     unreadMessages: unreadMessageCount()
   };
@@ -2751,6 +2770,12 @@ app.log.info(
     : `[AI] primary provider=${bootRuntime.primary.provider} no fallback`
 );
 app.log.info({ configured: isBrewfatherConfigured() }, "Brewfather batch sync");
+app.log.info({ configured: isTaplistIoConfigured() }, "Taplist.io tap sync");
+if (isTaplistIoConfigured() && process.env.SMOKEY_TEST_NO_LISTEN !== "1") {
+  void syncTapsFromTaplistIo({ force: false }).catch((error) => {
+    app.log.warn({ error }, "Initial Taplist.io tap sync failed");
+  });
+}
 
 try {
   const govHealth = getGovernmentCatalogHealth();
