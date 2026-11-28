@@ -139,10 +139,27 @@ test("mapTaplistIoTap maps homebrew, commercial cider, keg volumes, tags, and ig
     logo_url: "https://newmedia.taplist.io/img/keg?percent=100&color=d77200&type=half-barrel",
     current_keg: {
       status: "on_tap",
+      full_volume_ml: 20000,
+      remaining_volume_ml: null,
+      percent_full: 75,
       beverage: { name: "Test Lager", producer: { name: "Test" } }
     }
   })!;
   assert.equal(genericOnly.image_url, "");
+  assert.equal(genericOnly.keg_size_l, 20);
+  assert.equal(genericOnly.remaining_l, 15);
+
+  const nullBothVolumes = mapTaplistIoTap({
+    number: 4,
+    current_keg: {
+      status: "on_tap",
+      full_volume_ml: 19000,
+      remaining_volume_ml: null,
+      percent_full: null,
+      beverage: { name: "Full Default Ale", producer: { name: "Test" } }
+    }
+  })!;
+  assert.equal(nullBothVolumes.remaining_l, 19);
 });
 
 test("syncTapsFromTaplistIo upserts active taps, localizes artwork, preserves Keeper notes & same-beer local image, and clears stale handles", async () => {
@@ -210,6 +227,30 @@ test("syncTapsFromTaplistIo upserts active taps, localizes artwork, preserves Ke
     }
   });
   assert.equal(second.skipped, true);
+
+  // An invalid non-array upstream response throws and leaves existing taps intact
+  await assert.rejects(
+    syncTapsFromTaplistIo({
+      force: true,
+      fetcher: async () => ({ ok: true, status: 200, json: async () => ({ error: "bad payload" }) })
+    }),
+    /Unexpected response from Taplist\.io/
+  );
+  const tap1StillActive = db.prepare("SELECT brewery_batch FROM taps WHERE tap_number = 1").get() as { brewery_batch: string };
+  assert.equal(tap1StillActive.brewery_batch, "Pine & Pipe");
+
+  // A valid empty lineup clears previously synced taps
+  const emptyRes = await syncTapsFromTaplistIo({
+    force: true,
+    fetcher: async () => ({ ok: true, status: 200, json: async () => [] })
+  });
+  assert.equal(emptyRes.cleared >= 1, true);
+  const tap1AfterEmpty = db.prepare("SELECT brewery_batch, remaining_l FROM taps WHERE tap_number = 1").get() as {
+    brewery_batch: string;
+    remaining_l: number;
+  };
+  assert.equal(tap1AfterEmpty.brewery_batch, "");
+  assert.equal(tap1AfterEmpty.remaining_l, 0);
 });
 
 test("POST /api/taps/sync requires Keeper admin auth and never leaks Taplist.io secrets", async () => {

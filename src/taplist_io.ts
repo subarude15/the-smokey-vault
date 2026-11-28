@@ -255,12 +255,21 @@ export function mapTaplistIoTap(tap: TaplistIoTap): MappedTapRow | null {
     };
   }
 
-  const fullMl = Number(keg.full_volume_ml);
+  const fullMl =
+    keg.full_volume_ml !== null && keg.full_volume_ml !== undefined
+      ? Number(keg.full_volume_ml)
+      : Number.NaN;
   const kegSizeL = Number.isFinite(fullMl) && fullMl > 0 ? round1(fullMl / 1000) : 19;
 
   let remainingL = kegSizeL;
-  const remMl = Number(keg.remaining_volume_ml);
-  const pct = Number(keg.percent_full);
+  const remMl =
+    keg.remaining_volume_ml !== null && keg.remaining_volume_ml !== undefined
+      ? Number(keg.remaining_volume_ml)
+      : Number.NaN;
+  const pct =
+    keg.percent_full !== null && keg.percent_full !== undefined
+      ? Number(keg.percent_full)
+      : Number.NaN;
   if (Number.isFinite(remMl) && remMl >= 0) {
     remainingL = Math.min(kegSizeL, round1(remMl / 1000));
   } else if (Number.isFinite(pct) && pct >= 0) {
@@ -319,7 +328,10 @@ export async function fetchTaplistIoTaps(fetcher: FetchLike = fetch): Promise<Ta
     throw new TaplistIoError("Could not read taps from Taplist.io", 502);
   }
   const payload = await response.json() as unknown;
-  return Array.isArray(payload) ? (payload as TaplistIoTap[]) : [];
+  if (!Array.isArray(payload)) {
+    throw new TaplistIoError("Unexpected response from Taplist.io", 502);
+  }
+  return payload as TaplistIoTap[];
 }
 
 /**
@@ -449,22 +461,20 @@ export async function syncTapsFromTaplistIo(options: {
       }
 
       // Clear stale taps that are no longer in Taplist.io's lineup without deleting rows.
-      if (syncedNumbers.size > 0) {
-        const existingRows = db
-          .prepare("SELECT id, tap_number, brewery_batch, remaining_l FROM taps")
-          .all() as Array<{ id: number; tap_number: number; brewery_batch: string; remaining_l: number }>;
-        for (const row of existingRows) {
-          if (syncedNumbers.has(Number(row.tap_number))) continue;
-          if (!text(row.brewery_batch) && Number(row.remaining_l) === 0) continue;
-          db.prepare(`
-            UPDATE taps
-            SET brewery_batch = '', remaining_l = 0, style = '', abv = 0, ibu = 0,
-                maker = '', tasting_notes = '', tags = '[]', image_url = '',
-                source_type = 'Commercial', updated_at = CURRENT_TIMESTAMP
-            WHERE id = ?
-          `).run(row.id);
-          cleared += 1;
-        }
+      const existingRows = db
+        .prepare("SELECT id, tap_number, brewery_batch, remaining_l FROM taps")
+        .all() as Array<{ id: number; tap_number: number; brewery_batch: string; remaining_l: number }>;
+      for (const row of existingRows) {
+        if (syncedNumbers.has(Number(row.tap_number))) continue;
+        if (!text(row.brewery_batch) && Number(row.remaining_l) === 0) continue;
+        db.prepare(`
+          UPDATE taps
+          SET brewery_batch = '', remaining_l = 0, style = '', abv = 0, ibu = 0,
+              maker = '', tasting_notes = '', tags = '[]', image_url = '',
+              source_type = 'Commercial', updated_at = CURRENT_TIMESTAMP
+          WHERE id = ?
+        `).run(row.id);
+        cleared += 1;
       }
     });
     applyAll();
