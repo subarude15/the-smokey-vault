@@ -282,4 +282,18 @@ test("POST /api/taps/sync requires Keeper admin auth and never leaks Taplist.io 
     payload: { force: true }
   });
   assert.equal(unconfRes.statusCode, 400);
+
+  process.env.TAPLIST_IO_VENUE = "smokeybarrelbar";
+  process.env.TAPLIST_IO_API_TOKEN = "secret-never-leak-me";
+  setSetting("taplistIoLastSync", "2026-11-28T21:00:00.000Z");
+  const settingsRes = await app.inject({
+    method: "GET",
+    url: "/api/settings",
+    headers: { authorization: `Bearer ${token}` }
+  });
+  assert.equal(settingsRes.statusCode, 200);
+  const body = settingsRes.json() as Record<string, unknown>;
+  assert.equal(body.taplistIoConfigured, true);
+  assert.equal(body.taplistIoLastSync, "2026-11-28T21:00:00.000Z");
+  assert.equal(settingsRes.body.includes("secret-never-leak-me"), false);
 });

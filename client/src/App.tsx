@@ -3554,6 +3554,7 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
   const [homepageDraft,setHomepageDraft] = useState(DEFAULT_HOMEPAGE_MESSAGE);
   const { notice: message, setNotice: setMessage } = useTransientNotice();
   const [syncing,setSyncing]=useState(false);
+  const [syncingTaplist,setSyncingTaplist]=useState(false);
   useEffect(()=>{
     api<Record<string, string | boolean>>("/settings").then((values) => {
       setSettings(values);
@@ -3602,6 +3603,23 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
       setMessage(err instanceof Error ? err.message : "Could not sync Brewfather");
     } finally {
       setSyncing(false);
+    }
+  }
+  async function syncTaplistIo() {
+    setSyncingTaplist(true);
+    try {
+      const result = await api<{ skipped: boolean; inserted: number; updated: number; cleared: number; lastSync: string | null }>("/taps/sync", {
+        method: "POST",
+        body: JSON.stringify({ force: true })
+      });
+      setSettings((current) => ({ ...current, taplistIoLastSync: result.lastSync ?? current.taplistIoLastSync }));
+      onHouseChange({ taplistIoConfigured: true });
+      const total = result.inserted + result.updated;
+      setMessage(result.skipped ? "Already synced recently." : `Taplist.io sync updated ${total} tap${total === 1 ? "" : "s"}${result.cleared ? ` and cleared ${result.cleared}` : ""}.`);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : "Could not sync Taplist.io");
+    } finally {
+      setSyncingTaplist(false);
     }
   }
   const download=()=>{
@@ -3656,6 +3674,7 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
   }
   const restockRules = parseRestockThresholds(settings);
   const brewfatherOn = settings.brewfatherConfigured === true || settings.brewfatherConfigured === "true";
+  const taplistIoOn = settings.taplistIoConfigured === true || settings.taplistIoConfigured === "true";
   const bartenderOn = text("guest_bartender_enabled") === "1";
   const homepageOn = text("homepage_message_enabled") !== "0";
   const homepagePreview = sanitizeHomepageMessage(homepageDraft).trimEnd() || DEFAULT_HOMEPAGE_MESSAGE;
@@ -3712,7 +3731,7 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
     <PageTitle
       eyebrow="THE KEEPER"
       title="The house keys."
-      subtitle="House name, guest tabs, tip handles, PIN, restock cutoffs, Brewfather, and a copy of the vault you can take with you."
+      subtitle="House name, guest tabs, tip handles, PIN, restock cutoffs, Taplist.io, Brewfather, and a copy of the vault you can take with you."
     />
     <div className="settings-grid">
       <section className="settings-card">
@@ -3785,6 +3804,17 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
         {brewfatherOn && <p>{lastBrewfatherSyncLabel(String(settings.brewfatherLastSync ?? ""))}</p>}
         <button type="button" className="secondary" disabled={!brewfatherOn || syncing} onClick={() => void syncBrewfather()}>
           <RefreshCw size={17}/> {syncing ? "Syncing…" : "Sync now"}
+        </button>
+      </section>
+      <section className="settings-card">
+        <span className="eyebrow">TAPLIST.IO</span>
+        <h3>On Tap sync</h3>
+        <p>{taplistIoOn
+          ? "Active taps pull from Taplist.io. Brewery Lab stays on Brewfather, and Keeper notes stay here."
+          : "Add TAPLIST_IO_VENUE and TAPLIST_IO_API_TOKEN on the host to pull active taps. Keys never appear here."}</p>
+        {taplistIoOn && <p>{lastBrewfatherSyncLabel(String(settings.taplistIoLastSync ?? ""))}</p>}
+        <button type="button" className="secondary" disabled={!taplistIoOn || syncingTaplist} onClick={() => void syncTaplistIo()}>
+          <RefreshCw size={17}/> {syncingTaplist ? "Syncing…" : "Sync now"}
         </button>
       </section>
       <BulkImport onMessage={setMessage} onQueued={() => go("import")}/>
