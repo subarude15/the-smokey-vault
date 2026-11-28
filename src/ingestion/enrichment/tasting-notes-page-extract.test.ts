@@ -96,3 +96,55 @@ test("executeTastingNotesEnrichment fetches authoritative official pages (not re
   assert.equal(result.officialSourceUrl, "https://www.woodfordreserve.com/whiskey/double-oaked/");
   assert.ok(result.officialNotes?.includes("toasted oak"));
 });
+
+test("executeTastingNotesEnrichment prefers deeper official product pages over bare root homepages", async () => {
+  const candidate = candidateFromProduct({
+    upc: "080686016403",
+    name: "Knob Creek Kentucky Straight Bourbon Whiskey",
+    brand: "Knob Creek (Jim Beam)",
+    category: "Bourbon",
+    abv: 50,
+    image_url: null,
+    fill_level_percent: 100,
+    bottle_count: 1,
+    notes: null,
+    volume_ml: 750,
+    product_type: "spirit",
+    ttb_id: null,
+    origin: "Kentucky",
+    approval_date: null
+  }, "vault");
+
+  const fetchedUrls: string[] = [];
+  let requestedLimit = 0;
+
+  await executeTastingNotesEnrichment(
+    candidate,
+    {
+      searchWebHits: async (_q, limit = 0) => {
+        requestedLimit = limit;
+        return [
+          { title: "Knob Creek Home", url: "https://www.knobcreek.com/", content: "Homepage" },
+          { title: "Knob Creek Bourbon", url: "https://www.knobcreek.com/whiskies/bourbon", content: "Product page" },
+          { title: "Knob Creek 12", url: "https://www.knobcreek.com/whiskies/12-year-old-bourbon-whiskey", content: "Product page 2" }
+        ];
+      },
+      fetchPageHtml: async (url) => {
+        fetchedUrls.push(url);
+        return "<html><body><h1>Tasting Notes</h1><p>Rich maple, toasted oak, vanilla.</p></body></html>";
+      },
+      extractOfficial: async () => ({
+        official_notes: "Rich maple, toasted oak, vanilla.",
+        source_url: "https://www.knobcreek.com/whiskies/bourbon",
+        confidence: "official"
+      })
+    },
+    { wantOfficial: true, wantHouseProfile: false }
+  );
+
+  assert.equal(requestedLimit, 15);
+  assert.deepEqual(fetchedUrls, [
+    "https://www.knobcreek.com/whiskies/bourbon",
+    "https://www.knobcreek.com/whiskies/12-year-old-bourbon-whiskey"
+  ]);
+});
