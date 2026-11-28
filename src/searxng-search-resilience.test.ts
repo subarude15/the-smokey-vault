@@ -620,5 +620,26 @@ describe("Tasting-notes query hygiene and parent-company official domain matchin
     );
     const bdQueries = buildTastingNotesQueries(birdDogDisco);
     assert.equal(bdQueries[0], "Bird Dog Jalapeno Honey official tasting notes");
+
+    const handleVolume = candidateFromProduct(
+      {
+        upc: "080686001027",
+        name: "Jim Beam White Label 1750",
+        brand: "Jim Beam",
+        category: "Bourbon",
+        abv: 40,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 1750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "Kentucky",
+        approval_date: null
+      },
+      "vault"
+    );
+    assert.equal(buildTastingNotesQueries(handleVolume)[0], "Jim Beam White Label official tasting notes");
   });
 });

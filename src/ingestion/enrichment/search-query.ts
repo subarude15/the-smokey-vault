@@ -146,7 +146,7 @@ export function extractSearchTokens(input: SearchIdentityInput): {
       const n = Number(t);
       // Keep age/expression numbers (1–100) and 4-digit heritage/vintage years (1700–2099, e.g. 1920, 1908, 1942, 1792);
       // drop bare bottle volumes (375, 750, 1000, 1750).
-      return (n >= 1 && n <= 100) || (n >= 1700 && n <= 2099);
+      return (n >= 1 && n <= 100) || (n >= 1700 && n <= 2099 && n !== 1750);
     });
 
   const productTokens: string[] = [];
