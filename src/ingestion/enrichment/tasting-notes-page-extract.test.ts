@@ -7,7 +7,7 @@ import {
 } from "./execute-tasting-notes.js";
 
 test("extractTastingNotesExcerptFromHtml strips chrome and centers on tasting notes section", () => {
-  const padding = "Introductory distillery story text. ".repeat(120);
+  const padding = "Introductory distillery story with unique character and smooth taste. ".repeat(80);
   const html = `
     <html>
       <head><style>.hero { color: red; }</style><script>window.x = 1;</script></head>

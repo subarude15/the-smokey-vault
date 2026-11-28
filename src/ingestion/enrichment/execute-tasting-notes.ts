@@ -31,15 +31,18 @@ export type TastingNotesEnrichmentDeps = {
 const MAX_AUTHORITATIVE_PAGES_TO_FETCH = 2;
 const MAX_PAGE_EXCERPT_CHARS = 2_400;
 const MAX_HTML_FETCH_BYTES = 200_000;
+const HTML_FETCH_TIMEOUT_MS = 8_000;
 
 /**
  * SSRF-safe bounded HTML fetch using fetchSafeHttp (pins public DNS addresses
- * and revalidates every redirect hop).
+ * and revalidates every redirect hop) with an end-to-end deadline covering
+ * both connection/headers and body streaming.
  */
 async function fetchSafeBoundedHtml(url: string): Promise<string | null> {
+  const deadline = Date.now() + HTML_FETCH_TIMEOUT_MS;
   try {
     const response = await fetchSafeHttp(url, {
-      timeoutMs: 8_000,
+      timeoutMs: HTML_FETCH_TIMEOUT_MS,
       headers: { Accept: "text/html" }
     });
     if (response.status < 200 || response.status >= 300) {
@@ -51,21 +54,29 @@ async function fetchSafeBoundedHtml(url: string): Promise<string | null> {
       response.body.resume();
       return null;
     }
+    const remainingMs = Math.max(250, deadline - Date.now());
+    const bodyTimer = setTimeout(() => {
+      response.body.destroy(new Error("HTML body read timed out"));
+    }, remainingMs);
     const chunks: Buffer[] = [];
     let total = 0;
-    for await (const chunk of response.body) {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      const remaining = MAX_HTML_FETCH_BYTES - total;
-      if (remaining <= 0) {
-        response.body.destroy();
-        break;
+    try {
+      for await (const chunk of response.body) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const remaining = MAX_HTML_FETCH_BYTES - total;
+        if (remaining <= 0) {
+          response.body.destroy();
+          break;
+        }
+        chunks.push(buf.length > remaining ? buf.subarray(0, remaining) : buf);
+        total += Math.min(buf.length, remaining);
+        if (total >= MAX_HTML_FETCH_BYTES) {
+          response.body.destroy();
+          break;
+        }
       }
-      chunks.push(buf.length > remaining ? buf.subarray(0, remaining) : buf);
-      total += Math.min(buf.length, remaining);
-      if (total >= MAX_HTML_FETCH_BYTES) {
-        response.body.destroy();
-        break;
-      }
+    } finally {
+      clearTimeout(bodyTimer);
     }
     return Buffer.concat(chunks).toString("utf8");
   } catch {
@@ -108,12 +119,17 @@ export function extractTastingNotesExcerptFromHtml(
   if (!text) return "";
   if (text.length <= maxChars) return text;
 
-  const anchor = text.search(
-    /\b(?:tasting\s+notes?|nose|aroma|palate|taste|flavour|flavor|finish|character|appearance)\b/i
-  );
-  if (anchor >= 0) {
-    const start = Math.max(0, anchor - 200);
-    return text.slice(start, start + maxChars).trim();
+  const anchorPatterns = [
+    /\btasting\s+notes?\b/i,
+    /\b(?:nose|aroma|palate)\b/i,
+    /\b(?:taste|flavour|flavor|finish|character|appearance)\b/i
+  ];
+  for (const pattern of anchorPatterns) {
+    const anchor = text.search(pattern);
+    if (anchor >= 0) {
+      const start = Math.max(0, anchor - 200);
+      return text.slice(start, start + maxChars).trim();
+    }
   }
   return text.slice(0, maxChars).trim();
 }
