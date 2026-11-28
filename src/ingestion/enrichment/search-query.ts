@@ -35,6 +35,8 @@ const RETRIEVAL_NOISE = new Set([
   "product",
   "photo",
   "image",
+  "variant",
+  "disco",
   "ml",
   "750",
   "750ml",
@@ -60,9 +62,15 @@ function cleanWhitespace(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-/** Strip leading "The " for compact brand cores (retrieval only). */
+/**
+ * Strip parenthetical parent-company annotations (e.g. "Old Forester (Brown-Forman)" → "Old Forester")
+ * and leading "The " for compact brand cores (retrieval only — never mutates stored brand).
+ */
 export function brandCoreToken(brand: string): string {
-  return cleanWhitespace(String(brand ?? "").replace(/^the\s+/i, ""));
+  const raw = cleanWhitespace(String(brand ?? ""));
+  const withoutParen = cleanWhitespace(raw.replace(/\s*\([^)]*\)/g, " "));
+  const base = withoutParen || raw;
+  return cleanWhitespace(base.replace(/^the\s+/i, ""));
 }
 
 /**
@@ -136,8 +144,9 @@ export function extractSearchTokens(input: SearchIdentityInput): {
     .filter((t) => {
       if (!/^\d+$/.test(t)) return true;
       const n = Number(t);
-      // Age / expression numbers typically 1–100; larger bare ints are noise.
-      return n >= 1 && n <= 100;
+      // Keep age/expression numbers (1–100) and 4-digit heritage/vintage years (1700–2099, e.g. 1920, 1908, 1942, 1792);
+      // drop bare bottle volumes (375, 750, 1000, 1750).
+      return (n >= 1 && n <= 100) || (n >= 1700 && n <= 2099 && n !== 1750);
     });
 
   const productTokens: string[] = [];

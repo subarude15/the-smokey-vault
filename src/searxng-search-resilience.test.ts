@@ -20,6 +20,7 @@ import {
 } from "./ingestion/enrichment/execute-tasting-notes.js";
 import { classifySourceUrl } from "./ingestion/enrichment/tasting-notes-sources.js";
 import { generateHouseTastingProfile } from "./ingestion/enrichment/tasting-notes-extract.js";
+import { candidateFromProduct } from "./ingestion/candidate/index.js";
 import type { BottleCandidate } from "./ingestion/candidate/types.js";
 
 const originalFetch = globalThis.fetch;
@@ -527,5 +528,118 @@ describe("Tasting-notes query hygiene and parent-company official domain matchin
       }),
       "retailer"
     );
+  });
+
+  it("strips parenthetical parent-company annotations, drops variant/DISCO noise, and keeps 4-digit heritage years", () => {
+    const oldForester = candidateFromProduct(
+      {
+        upc: "081128000509",
+        name: "Old Forester Whiskey Row Series: 1920 Prohibition Style Bourbon",
+        brand: "Old Forester (Brown-Forman)",
+        category: "Bourbon",
+        abv: 57.5,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "Kentucky",
+        approval_date: null
+      },
+      "vault"
+    );
+    const ofQueries = buildTastingNotesQueries(oldForester);
+    assert.ok(!ofQueries[0].includes("Brown-Forman"));
+    assert.ok(ofQueries[0].includes("1920"));
+    assert.ok(!ofQueries[0].includes("Old Forester Old Forester"));
+
+    const fireballVariant = candidateFromProduct(
+      {
+        upc: "088004144722",
+        name: "Fireball Cinnamon Whisky variant",
+        brand: "Fireball (Sazerac Company)",
+        category: "Whiskey",
+        abv: 33,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "Canada",
+        approval_date: null
+      },
+      "vault"
+    );
+    const fbQueries = buildTastingNotesQueries(fireballVariant);
+    assert.equal(fbQueries[0], "Fireball Cinnamon Whisky official tasting notes");
+
+    const empress = candidateFromProduct(
+      {
+        upc: "628451773108",
+        name: "Empress 1908 gin",
+        brand: "",
+        category: "Gin",
+        abv: 42.5,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "Canada",
+        approval_date: null
+      },
+      "vault"
+    );
+    const empQueries = buildTastingNotesQueries(empress);
+    assert.equal(empQueries[0], "Empress 1908 gin official tasting notes");
+
+    const birdDogDisco = candidateFromProduct(
+      {
+        upc: "812459013308",
+        name: "Bird Dog Jalapeno Honey DISCO",
+        brand: "",
+        category: "Whiskey",
+        abv: 40,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "USA",
+        approval_date: null
+      },
+      "vault"
+    );
+    const bdQueries = buildTastingNotesQueries(birdDogDisco);
+    assert.equal(bdQueries[0], "Bird Dog Jalapeno Honey official tasting notes");
+
+    const handleVolume = candidateFromProduct(
+      {
+        upc: "080686001027",
+        name: "Jim Beam White Label 1750",
+        brand: "Jim Beam",
+        category: "Bourbon",
+        abv: 40,
+        image_url: null,
+        fill_level_percent: 100,
+        bottle_count: 1,
+        notes: null,
+        volume_ml: 1750,
+        product_type: "spirit",
+        ttb_id: null,
+        origin: "Kentucky",
+        approval_date: null
+      },
+      "vault"
+    );
+    assert.equal(buildTastingNotesQueries(handleVolume)[0], "Jim Beam White Label official tasting notes");
   });
 });
