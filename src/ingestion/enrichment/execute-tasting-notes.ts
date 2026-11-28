@@ -217,7 +217,7 @@ export async function executeTastingNotesEnrichment(
   const queries = wantOfficial || wantHouseProfile ? buildTastingNotesQueries(candidate) : [];
   for (let i = 0; i < queries.length; i += 1) {
     try {
-      const batch = await search(queries[i], 8);
+      const batch = await search(queries[i], 15);
       for (const hit of batch) {
         const key = hit.url || `${hit.title}|${hit.content}`;
         if (seenUrls.has(key)) continue;
@@ -256,12 +256,26 @@ export async function executeTastingNotesEnrichment(
           : fetchSafeBoundedHtml;
     let enrichedHits = classifiedHits;
     if (fetchPage) {
-      const authIndexes: number[] = [];
-      for (let i = 0; i < classifiedHits.length && authIndexes.length < MAX_AUTHORITATIVE_PAGES_TO_FETCH; i += 1) {
+      const allAuthIndexes: number[] = [];
+      for (let i = 0; i < classifiedHits.length; i += 1) {
         if (isAuthoritativeSource(classifiedHits[i].sourceClass) && classifiedHits[i].url) {
-          authIndexes.push(i);
+          allAuthIndexes.push(i);
         }
       }
+      const isRootHomepage = (url: string): boolean => {
+        try {
+          const p = new URL(url).pathname.replace(/\/+$/, "");
+          return p === "";
+        } catch {
+          return false;
+        }
+      };
+      allAuthIndexes.sort((a, b) => {
+        const aRoot = isRootHomepage(classifiedHits[a].url) ? 1 : 0;
+        const bRoot = isRootHomepage(classifiedHits[b].url) ? 1 : 0;
+        return aRoot - bRoot || a - b;
+      });
+      const authIndexes = allAuthIndexes.slice(0, MAX_AUTHORITATIVE_PAGES_TO_FETCH);
       if (authIndexes.length > 0) {
         enrichedHits = [...classifiedHits];
         await Promise.all(
