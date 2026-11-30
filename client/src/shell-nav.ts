@@ -31,7 +31,12 @@ export const KEEPER_PAGES = new Set([
   BREW_SHEET_PAGE_ID
 ]);
 
-/** Which Guest tab switch controls each page. */
+/**
+ * Which Guest tab switch controls each page.
+ * `taps` (On Tap) is intentionally absent: it is a core Guest destination that the
+ * Overview stat card and "All handles" link to, so the Brewery Lab switch must not
+ * hide it (doing so silently bounced those links back to Home).
+ */
 export const PAGE_TAB: Record<string, TabKey> = {
   dashboard: "overview",
   cocktails: "cocktails",
@@ -39,7 +44,6 @@ export const PAGE_TAB: Record<string, TabKey> = {
   spirits: "cellar",
   wines: "cellar",
   packaged_beer: "cellar",
-  taps: "brewery",
   brews: "brewery",
   brewery: "brewery",
   patrons: "patrons",

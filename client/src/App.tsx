@@ -553,37 +553,9 @@ export default function App() {
   }, [admin, handToGuest]);
 
   const navigate = (next: string) => {
-    // Prevent navigation to pages that are not enabled for the current user mode.
-    if (!pageEnabled(next, enabledTabs, admin) && next !== "taps") {
-      // If a navigation attempt is made to a disabled page (e.g., "taps" when the
-      // brewery tab is off for guests), simply ignore it to avoid a silent redirect
-      // back to the guest landing page.
-      return;
-    }
     if (next === "mixologist") {
       setCocktailFocus("mixologist");
-
-    } else {
-      if (next !== "cocktails") setCocktailFocus(null);
-      setPage(next);
-    }
-    const leavingMore = moreSheet;
-    setMoreSheet(false);
-    if (navHint) dismissNavHint();
-    // Destination selection dismisses More — park focus in main so it is not left on an inert sheet control.
-    if (leavingMore) {
-      window.requestAnimationFrame(() => {
-        const main = document.querySelector("main");
-        if (main instanceof HTMLElement) {
-          if (!main.hasAttribute("tabindex")) main.tabIndex = -1;
-          main.focus({ preventScroll: true });
-        }
-      });
-    }
-  };
-
-
-
+      setPage("cocktails");
     } else {
       if (next !== "cocktails") setCocktailFocus(null);
       setPage(next);

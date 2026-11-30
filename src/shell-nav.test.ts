@@ -142,6 +142,13 @@ test("Guest Mode excludes Keeper-only operations; brewery stays Guest-capable", 
   assert.equal(pageEnabled("brewery", tabs(), false), true);
 });
 
+test("Guest On Tap stays reachable when the Brewery Lab tab is switched off", () => {
+  const breweryOff = tabs({ brewery: 0 });
+  assert.equal(pageEnabled("taps", breweryOff, false), true);
+  assert.equal(pageEnabled("brewery", breweryOff, false), false);
+  assert.equal(pageEnabled("brews", breweryOff, false), false);
+});
+
 test("Keeper Operations order includes Homebrew Log and unread-capable messages", () => {
   const ops = sortKeeperOperations(nav(["settings", "messages", "brews", "brew_sheets", "scan", "import", "restock"]));
   assert.deepEqual(ops.map((item) => item.id), [...KEEPER_OPERATION_IDS]);
