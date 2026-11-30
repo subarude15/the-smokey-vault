@@ -149,6 +149,18 @@ test("Guest On Tap stays reachable when the Brewery Lab tab is switched off", ()
   assert.equal(pageEnabled("brews", breweryOff, false), false);
 });
 
+test("On Tap is always in the phone bottom bar for Guest and Keeper, whatever the tab switches", () => {
+  const all = ["dashboard", "taps", "cocktails", "gallery", "events", "patrons", "staff", "spirits", "wines", "packaged_beer", "brewery", "tipjar", "next"];
+  const keeper = nav(["brews", "scan", "import", "restock", "messages", "settings"]);
+  for (const off of [{}, { brewery: 0 }, { overview: 0 }, { cocktails: 0, gallery: 0 }, { brewery: 0, cellar: 0, overview: 0 }]) {
+    const enabled = tabs(off as Partial<EnabledTabs>);
+    const guestCollection = nav(all.filter((id) => pageEnabled(id, enabled, false)));
+    assert.ok(selectPrimaryNav(guestCollection, false, []).some((item) => item.id === "taps"), `guest ${JSON.stringify(off)}`);
+    const keeperCollection = nav(all.filter((id) => pageEnabled(id, enabled, true)));
+    assert.ok(selectPrimaryNav(keeperCollection, true, keeper).some((item) => item.id === "taps"), `keeper ${JSON.stringify(off)}`);
+  }
+});
+
 test("Keeper Operations order includes Homebrew Log and unread-capable messages", () => {
   const ops = sortKeeperOperations(nav(["settings", "messages", "brews", "brew_sheets", "scan", "import", "restock"]));
   assert.deepEqual(ops.map((item) => item.id), [...KEEPER_OPERATION_IDS]);
