@@ -205,6 +205,7 @@ CREATE TABLE IF NOT EXISTS merch_items (
   description TEXT DEFAULT '',
   suggested_donation TEXT DEFAULT '',
   image_url TEXT DEFAULT '',
+  image_url_2 TEXT DEFAULT '',
   is_available INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -299,6 +300,7 @@ ensureColumn("gallery_media", "album_id", "ALTER TABLE gallery_media ADD COLUMN 
 ensureColumn("events", "image_focal_x", "ALTER TABLE events ADD COLUMN image_focal_x REAL NOT NULL DEFAULT 50");
 ensureColumn("events", "image_focal_y", "ALTER TABLE events ADD COLUMN image_focal_y REAL NOT NULL DEFAULT 50");
 ensureColumn("events", "image_zoom", "ALTER TABLE events ADD COLUMN image_zoom REAL NOT NULL DEFAULT 1");
+ensureColumn("merch_items", "image_url_2", "ALTER TABLE merch_items ADD COLUMN image_url_2 TEXT DEFAULT ''");
 db.exec("CREATE INDEX IF NOT EXISTS idx_gallery_media_album ON gallery_media(album_id, created_at DESC, id DESC)");
 ensureColumn("cocktails", "season", "ALTER TABLE cocktails ADD COLUMN season TEXT DEFAULT 'All'");
 ensureColumn("cocktails", "image_url", "ALTER TABLE cocktails ADD COLUMN image_url TEXT DEFAULT ''");

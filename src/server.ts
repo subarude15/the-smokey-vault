@@ -179,7 +179,7 @@ import { createStaff, deleteStaff, listStaff, moveStaff, StaffError, updateStaff
 import {
   adjustPatronVisits, castDailyVote, checkInPatron, createEvent, createEventSubscriber, createMerch,
   createPatron, dailyVoteTallies, deleteEvent, deleteEventSubscriber, deleteMerch, deleteMessage,
-  deletePatron, deletePatronVisit, getEvent, getPatronVisitHistory, listEvents, listEventSubscribers,
+  deletePatron, deletePatronVisit, getEvent, getMerch, getPatronVisitHistory, listEvents, listEventSubscribers,
   listLeaderboard, listMerch, listMessages, listPatronsForKeeper, listVisitsForVaultDay,
   markMessageRead, SpeakeasyError, unreadMessageCount, updateEvent, updateMerch, updatePatron
 } from "./speakeasy.js";
@@ -2227,6 +2227,16 @@ app.delete<{ Params: { id: string } }>("/api/event-subscribers/:id", { schema: {
 
 app.get("/api/merch", { schema: { tags: ["Merch"], summary: "House merch and swag" } }, async (request) => {
   return listMerch(isAdmin(request.headers.authorization));
+});
+
+app.get<{ Params: { id: string } }>("/api/merch/:id", {
+  schema: { tags: ["Merch"], summary: "One merch item (available for guests; unavailable for Keepers)" }
+}, async (request, reply) => {
+  try {
+    return getMerch(Number(request.params.id), isAdmin(request.headers.authorization));
+  } catch (error) {
+    return speakeasyFail(reply, error, "Merch item not found");
+  }
 });
 
 app.post<{ Body: Record<string, unknown> }>("/api/merch", { schema: { tags: ["Merch"], summary: "Add a merch item" } }, async (request, reply) => {

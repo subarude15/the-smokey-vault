@@ -511,23 +511,33 @@ export function deleteEventSubscriber(id: number): boolean {
 
 /* ----------------------------------- Merch ---------------------------------- */
 
-const MERCH_COLUMNS = "id, name, description, suggested_donation, image_url, is_available, created_at";
+const MERCH_COLUMNS = "id, name, description, suggested_donation, image_url, image_url_2, is_available, created_at";
 
 export function listMerch(includeUnavailable = false): MerchItem[] {
   const where = includeUnavailable ? "" : " WHERE is_available=1";
   return db.prepare(`SELECT ${MERCH_COLUMNS} FROM merch_items${where} ORDER BY id DESC`).all() as MerchItem[];
 }
 
+export function getMerch(id: number, includeUnavailable = false): MerchItem {
+  if (!Number.isInteger(id) || id <= 0) throw new SpeakeasyError("Merch item not found", 404);
+  const row = db.prepare(`SELECT ${MERCH_COLUMNS} FROM merch_items WHERE id=?`).get(id) as MerchItem | undefined;
+  if (!row || (!includeUnavailable && !row.is_available)) {
+    throw new SpeakeasyError("Merch item not found", 404);
+  }
+  return row;
+}
+
 export function createMerch(input: Record<string, unknown>): MerchItem {
   const name = clipText(input.name, 120);
   if (!name) throw new SpeakeasyError("Give the item a name");
   const result = db.prepare(
-    "INSERT INTO merch_items(name, description, suggested_donation, image_url, is_available) VALUES(?, ?, ?, ?, ?)"
+    "INSERT INTO merch_items(name, description, suggested_donation, image_url, image_url_2, is_available) VALUES(?, ?, ?, ?, ?, ?)"
   ).run(
     name,
     clipBody(input.description, MAX_MESSAGE_BODY),
     clipText(input.suggested_donation, 40),
     clipText(input.image_url, 500),
+    clipText(input.image_url_2, 500),
     input.is_available === undefined || Number(input.is_available) === 1 ? 1 : 0
   );
   return db.prepare(`SELECT ${MERCH_COLUMNS} FROM merch_items WHERE id=?`).get(result.lastInsertRowid) as MerchItem;
@@ -536,11 +546,12 @@ export function createMerch(input: Record<string, unknown>): MerchItem {
 export function updateMerch(id: number, input: Record<string, unknown>): MerchItem {
   const existing = db.prepare(`SELECT ${MERCH_COLUMNS} FROM merch_items WHERE id=?`).get(id) as MerchItem | undefined;
   if (!existing) throw new SpeakeasyError("Merch item not found", 404);
-  db.prepare("UPDATE merch_items SET name=?, description=?, suggested_donation=?, image_url=?, is_available=? WHERE id=?").run(
+  db.prepare("UPDATE merch_items SET name=?, description=?, suggested_donation=?, image_url=?, image_url_2=?, is_available=? WHERE id=?").run(
     input.name === undefined ? existing.name : clipText(input.name, 120) || existing.name,
     input.description === undefined ? existing.description : clipBody(input.description, MAX_MESSAGE_BODY),
     input.suggested_donation === undefined ? existing.suggested_donation : clipText(input.suggested_donation, 40),
     input.image_url === undefined ? existing.image_url : clipText(input.image_url, 500),
+    input.image_url_2 === undefined ? existing.image_url_2 : clipText(input.image_url_2, 500),
     input.is_available === undefined ? existing.is_available : Number(input.is_available) === 1 ? 1 : 0,
     id
   );

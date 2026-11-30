@@ -1,10 +1,11 @@
 # Smokey Vault — Current Development State
 
-Last updated: 2026-11-27
+Last updated: 2026-11-29
 
 ## Current position
 
 Most recently ready for review:
+- **Merch 2-Photo Uploads, Editing & Deep-Link Sharing** (`src/db.ts`, `src/speakeasy-shared.ts`, `src/speakeasy.ts`, `src/server.ts`, `client/src/merch-deep-link.ts`, `client/src/merch-share.ts`, `client/src/MerchPage.tsx`, `client/src/App.tsx`, `client/src/styles.css`, `src/merch.test.ts`). Adds `merch_items.image_url_2` (migrated via `ensureColumn`), replaces the URL-only merch input with two shared `ImageField` upload slots (phone camera, file picker, paste, drag/drop, optional URL), adds Keeper editing + availability control, adds a focused merch detail view with 2-photo switcher & full-size lightbox, and wires guest-safe `GET /api/merch/:id` + `?merch=<id>` deep-link sharing (Web Share API → Clipboard → selectable URL fallback).
 - **Taplist.io → On Tap (`taps`) Sync** (`src/taplist_io.ts`, `src/taplist_io.test.ts`, `src/server.ts`, `client/src/App.tsx`, `docker-compose.yml`, `.env.example`). Adds env-configured one-way Taplist.io venue tap sync (`TAPLIST_IO_VENUE`, `TAPLIST_IO_API_TOKEN`) via `POST /api/taps/sync` (Keeper-only), boot auto-sync, and 5-minute TTL caching, localizing custom artwork while preserving Keeper tap notes and same-beer local uploads. Brewfather Brewery Lab sync remains untouched.
 - **Tasting-Notes Hit Limit & Product-URL Prioritization** (`src/ingestion/enrichment/execute-tasting-notes.ts`, `src/ingestion/enrichment/tasting-notes-page-extract.test.ts`). Raises tasting-notes `searchWebHits` limit from 8 → 15 so noisy multi-engine results in positions #1–#8 do not truncate official producer product pages at #9–#15, and prioritizes deeper official product URLs (e.g. `/whiskies/bourbon`) ahead of bare root homepages (`/`) when selecting pages to fetch.
 - **Retrieval Query Hygiene: Parenthetical Brands, Variant/DISCO Noise & Heritage Years** (`src/ingestion/enrichment/search-query.ts`, `src/searxng-search-resilience.test.ts`). Strips parenthetical parent-company annotations in `brandCoreToken()` (e.g. `Old Forester (Brown-Forman)` → `Old Forester`), drops `variant`/`disco` retrieval noise, and preserves 4-digit heritage/expression years (`1700–2099`, e.g. `1920`, `1908`, `1942`, `1792`) while still filtering bare volume numbers (`375`, `750`, `1750`).
