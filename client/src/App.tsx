@@ -97,6 +97,7 @@ import { EventsPage } from "./EventsPage";
 import { parseEventIdFromSearch, syncEventDeepLinkUrl } from "./event-deep-link";
 import { GalleryPage } from "./GalleryPage";
 import { MerchPage } from "./MerchPage";
+import { parseMerchIdFromSearch, syncMerchDeepLinkUrl } from "./merch-deep-link";
 import { MessagesInbox } from "./MessagesInbox";
 import { PatronsPage } from "./PatronsPage";
 import { StaffPage } from "./StaffPage";
@@ -521,6 +522,11 @@ export default function App() {
       setPage("events");
       return;
     }
+    // Stable merch deep link (?merch=123) opens Merch without requiring Keeper unlock.
+    if (parseMerchIdFromSearch(window.location.search) != null) {
+      setPage("merch");
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const found = extractSharedRecipeUrl({
       url: params.get("url"),
@@ -569,12 +575,15 @@ export default function App() {
     }
   };
 
-  // Leaving Events must drop ?event= so a later refresh does not reopen the old deep link.
-  // Only clear on an Events → elsewhere transition (not the initial dashboard paint before deep-link boot).
+  // Leaving Events or Merch must drop ?event= / ?merch= so a later refresh does not reopen the old deep link.
+  // Only clear on an Events/Merch → elsewhere transition (not the initial dashboard paint before deep-link boot).
   // replaceState only — preserves unrelated query keys and does not add a history entry.
   useEffect(() => {
     const previous = previousPageRef.current;
     previousPageRef.current = page;
+    if (previous === "merch" && page !== "merch" && parseMerchIdFromSearch(window.location.search) != null) {
+      syncMerchDeepLinkUrl(window.location, window.history, null, "replace");
+    }
     if (previous !== "events" || page === "events") return;
     if (parseEventIdFromSearch(window.location.search) == null) return;
     syncEventDeepLinkUrl(window.location, window.history, null, "replace");

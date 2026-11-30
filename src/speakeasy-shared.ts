@@ -321,6 +321,7 @@ export type MerchItem = {
   description: string;
   suggested_donation: string;
   image_url: string;
+  image_url_2: string;
   is_available: 0 | 1;
   created_at: string;
 };
