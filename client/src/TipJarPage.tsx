@@ -1,19 +1,23 @@
 import { HandCoins, Smartphone, Sparkles } from "lucide-react";
 import { QrCode, QrTipCard } from "./QrCode";
-import { DEFAULT_HOUSE_TIP_BLURB, appleCashLink, tipHandles } from "./catalog";
+import {
+  DEFAULT_HOUSE_TIP_BLURB,
+  appleCashLink,
+  guestBartenderEnabled,
+  guestBartenderHandles,
+  guestBartenderTipsVisible,
+  tipHandles
+} from "./catalog";
 
 export type HouseSettings = Record<string, string>;
 
 export function TipJarPage({ settings, keeperName }: { settings: HouseSettings; keeperName: string }) {
   const blurb = settings.house_tip_blurb?.trim() || DEFAULT_HOUSE_TIP_BLURB;
   const houseHandles = tipHandles(settings);
-  const bartenderOn = settings.guest_bartender_enabled === "1";
+  const bartenderOn = guestBartenderEnabled(settings);
   const bartenderName = settings.guest_bartender_name?.trim() || "Tonight's guest bartender";
-  const bartenderHandles = tipHandles({
-    tip_venmo: settings.guest_bartender_venmo,
-    tip_cashapp: settings.guest_bartender_cashapp,
-    tip_paypal: settings.guest_bartender_paypal
-  });
+  const bartenderHandles = guestBartenderHandles(settings);
+  const tipsVisible = guestBartenderTipsVisible(settings);
   const appleCash = appleCashLink(settings.guest_bartender_applecash ?? "", `Apple Cash tip for ${bartenderName}`);
 
   return <>
@@ -31,7 +35,7 @@ export function TipJarPage({ settings, keeperName }: { settings: HouseSettings; 
         <span className="eyebrow">BEHIND THE STICK TONIGHT</span>
         <h2>{bartenderName}</h2>
         {settings.guest_bartender_bio ? <p>{settings.guest_bartender_bio}</p> : null}
-        <div className="tip-handle-row">
+        {tipsVisible ? <div className="tip-handle-row">
           {appleCash && <div className="tip-handle apple-cash">
             <a className="tip-handle-link" href={appleCash}>
               <strong><Smartphone size={16}/> Apple Cash</strong>
@@ -42,8 +46,7 @@ export function TipJarPage({ settings, keeperName }: { settings: HouseSettings; 
           {bartenderHandles.map((handle) => (
             <QrTipCard key={handle.id} label={handle.label} hint={handle.hint} href={handle.href}/>
           ))}
-        </div>
-        {!appleCash && !bartenderHandles.length && <p className="field-hint">Ask {keeperName} how to tip tonight's bartender.</p>}
+        </div> : <p className="field-hint">Ask {keeperName} how to tip tonight's bartender.</p>}
       </div>
     </section>}
 

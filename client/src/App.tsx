@@ -3647,6 +3647,9 @@ function SettingsPage({theme,setTheme,onHouseChange,go}:{theme:ThemeName;setThem
     setSettings((current) => ({ ...current, ...partial }));
     try {
       await api("/settings", { method: "PUT", body: JSON.stringify(partial) });
+      // Tip Jar / homepage read house.settings from /api/house — keep Guest Tips in sync
+      // when Keeper toggles guest bartender or edits Cash App without a full reload.
+      onHouseChange({ settings: partial });
       setMessage("Saved");
     } catch (err) {
       setMessage(err instanceof Error ? err.message : "Could not save that setting");

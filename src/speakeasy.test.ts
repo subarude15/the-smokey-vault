@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   AI_MIXOLOGIST_PROVIDER_TIMEOUT_MS, AI_MIXOLOGIST_TIMEOUT_MS, AI_TIMEOUT_MS, AI_UNAVAILABLE_NOTICE,
   DEFAULT_ENABLED_TABS, DEFAULT_TAB_ORDER, MIXOLOGIST_LOADING_STEP_MS, TAB_KEYS, appleCashLink,
+  guestBartenderEnabled, guestBartenderHandles, guestBartenderTipsVisible,
   instantFromZonedParts, mixologistFailureMessage, mixologistLoadingStep, parseEnabledTabs,
   parseTabOrder, patronRank, serializeEnabledTabs, tipHandles, vaultDayDate
 } from "./speakeasy-shared.js";
@@ -107,6 +108,33 @@ test("Apple Cash links strip formatting and skip when no number is set", () => {
   assert.equal(appleCashLink("(610) 555-0134"), "sms:6105550134");
   assert.equal(appleCashLink(""), "");
   assert.match(appleCashLink("+16105550134", "$10 for the keg fund"), /^sms:\+16105550134\?&body=/);
+});
+
+test("guest bartender tip handles reuse Cash App deep links and hide when disabled or unset", () => {
+  const enabled = {
+    guest_bartender_enabled: "1",
+    guest_bartender_cashapp: "$guestTip",
+    guest_bartender_venmo: "",
+    guest_bartender_paypal: "",
+    guest_bartender_applecash: ""
+  };
+  assert.equal(guestBartenderEnabled(enabled), true);
+  assert.deepEqual(guestBartenderHandles(enabled).map((handle) => handle.id), ["cashapp"]);
+  assert.equal(guestBartenderHandles(enabled)[0].href, "https://cash.app/$guestTip");
+  assert.equal(guestBartenderTipsVisible(enabled), true);
+
+  assert.equal(guestBartenderTipsVisible({ ...enabled, guest_bartender_enabled: "0" }), false);
+  assert.equal(guestBartenderTipsVisible({
+    guest_bartender_enabled: "1",
+    guest_bartender_cashapp: "",
+    guest_bartender_venmo: "",
+    guest_bartender_paypal: "",
+    guest_bartender_applecash: ""
+  }), false);
+  assert.equal(guestBartenderTipsVisible({
+    guest_bartender_enabled: "1",
+    guest_bartender_applecash: "(610) 555-0199"
+  }), true);
 });
 
 function insertBeer(name: string) {
