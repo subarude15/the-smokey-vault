@@ -622,3 +622,27 @@ export function appleCashLink(phone: string, amountHint = ""): string {
   const body = amountHint ? `?&body=${encodeURIComponent(amountHint)}` : "";
   return `sms:${digits}${body}`;
 }
+
+/** Keeper toggle for the guest Tips bartender card (`"1"` / `"0"` in settings). */
+export function guestBartenderEnabled(settings: Record<string, string | undefined>): boolean {
+  return settings.guest_bartender_enabled === "1";
+}
+
+/** Venmo / Cash App / PayPal handles for tonight's guest bartender (same deep-link rules as the house tip jar). */
+export function guestBartenderHandles(settings: Record<string, string | undefined>): TipHandle[] {
+  return tipHandles({
+    tip_venmo: settings.guest_bartender_venmo,
+    tip_cashapp: settings.guest_bartender_cashapp,
+    tip_paypal: settings.guest_bartender_paypal
+  });
+}
+
+/**
+ * Guest Tips shows Cash App / Venmo / PayPal / Apple Cash for the guest bartender only when
+ * Keeper enabled the card and at least one tip method is set. Disable or clearing handles hides them.
+ */
+export function guestBartenderTipsVisible(settings: Record<string, string | undefined>): boolean {
+  if (!guestBartenderEnabled(settings)) return false;
+  if (guestBartenderHandles(settings).length > 0) return true;
+  return Boolean(appleCashLink(settings.guest_bartender_applecash ?? ""));
+}
