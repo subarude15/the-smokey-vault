@@ -5,13 +5,15 @@
 
 export type ShelfSessionMode = "idle" | "active" | "summary";
 
+export type ScanNavAction = "added" | "updated" | "confirm_existing" | "needs_review" | "duplicate" | "failed";
+
 /** Successful / known-bottle saves must never auto-open BottleDetail during a shelf session. */
-export function shelfSessionAutoOpensBottleDetail(_action: "added" | "updated" | "needs_review" | "duplicate" | "failed"): boolean {
+export function shelfSessionAutoOpensBottleDetail(_action: ScanNavAction): boolean {
   return false;
 }
 
 /** Needs-review saves must not auto-navigate to Import Review during a shelf session. */
-export function shelfSessionAutoOpensImportReview(_action: "added" | "updated" | "needs_review" | "duplicate" | "failed"): boolean {
+export function shelfSessionAutoOpensImportReview(_action: ScanNavAction): boolean {
   return false;
 }
 

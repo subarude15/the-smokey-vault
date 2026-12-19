@@ -40,7 +40,7 @@ export function ScanInputModeToggle({
         onClick={() => onChange("bluetooth")}
         disabled={disabled}
       >
-        <Bluetooth size={18} /> Bluetooth scanner
+        <Bluetooth size={18} /> Bluetooth / USB
       </button>
     </div>
   );
@@ -129,8 +129,15 @@ export function BluetoothScanPanel({
         return;
       }
 
+      if (outcome.kind === "suppressed") {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
       if (outcome.kind === "scan") {
         event.preventDefault();
+        event.stopPropagation();
         clearStaleBuffer();
         setLiveBuffer("");
         onScanRef.current(outcome.code, now);
@@ -199,14 +206,14 @@ export function BluetoothScanPanel({
         : "ready";
 
   const headline = paused
-    ? "Bluetooth scanner paused"
+    ? "Scanner paused"
     : busy
       ? queuedCount > 0
         ? `Saving scan… (${queuedCount} queued)`
         : (status || "Saving scan…")
       : liveBuffer
         ? "Receiving barcode…"
-        : "Bluetooth scanner ready";
+        : "Bluetooth / USB scanner ready";
 
   const displayCode = liveBuffer || inputValue;
   const normalizedInput = normalizeBluetoothScanCode(inputValue);
@@ -253,8 +260,8 @@ export function BluetoothScanPanel({
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
-          placeholder={paused ? "Scanner paused" : "Ready for Bluetooth scan…"}
-          aria-label="Bluetooth barcode scanner input"
+          placeholder={paused ? "Scanner paused" : "Ready for Bluetooth or USB scan…"}
+          aria-label="Bluetooth or USB barcode scanner input"
           disabled={paused || (!allowQueueWhileBusy && busy)}
         />
         {canManualSubmit && (
@@ -275,15 +282,16 @@ export function BluetoothScanPanel({
           </span>
         ) : (
           <span className="bt-scanner-code">
-            Works with paired Bluetooth HID scanners (Eyoyo EY-009L &amp; similar)
+            Works on phone, tablet, or laptop browser (Bluetooth HID or USB cable)
           </span>
         )}
       </div>
 
       <details className="bt-scanner-setup">
-        <summary>Pairing &amp; setup tips</summary>
+        <summary>Pairing &amp; laptop setup tips</summary>
         <ul>
-          <li>Pair the scanner in your device’s Bluetooth Settings in <strong>HID / Keyboard mode</strong> (default on Eyoyo EY-009L).</li>
+          <li><strong>Phone / Tablet:</strong> Pair in Bluetooth Settings in <strong>HID / Keyboard mode</strong> (default on Eyoyo EY-009L).</li>
+          <li><strong>Laptop / Desktop:</strong> Pair in Windows or macOS Bluetooth Settings <em>or</em> plug in via the USB cable — works in Chrome, Edge, Safari, and Firefox.</li>
           <li>Keep the scanner’s <strong>Enter (CR)</strong> suffix enabled (Tab suffix is also supported).</li>
           <li>No camera permission or HTTPS required — works over local Wi‑Fi.</li>
           <li>On iPhone/iPad, double-click the Eyoyo trigger if you need to toggle the on-screen keyboard.</li>

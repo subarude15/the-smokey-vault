@@ -113,6 +113,12 @@ import { InventoryCleanupPreview } from "./InventoryCleanupPreview";
 import { InventoryRecountCard } from "./InventoryRecountCard";
 import { ScanSession, ScanSessionSummary } from "./ScanSession";
 import {
+  consumeBluetoothKeyEvent,
+  createBluetoothWedgeState,
+  isEditableTarget,
+  saveScanInputMode
+} from "./bluetooth-scanner";
+import {
   type ShelfSessionMode,
   scanTabSurface
 } from "./scan-session-nav";
@@ -1552,6 +1558,50 @@ function ScanPage({
   onFinishNavigate: (target: string) => void;
 }) {
   const surface = scanTabSurface(sessionMode, Boolean(miss));
+  const [singleScanOpen, setSingleScanOpen] = useState(false);
+  const [pendingInitialScan, setPendingInitialScan] = useState<{ code: string; scannedAt: number } | null>(null);
+  const landingWedgeRef = useRef(createBluetoothWedgeState());
+
+  useEffect(() => {
+    if (!visible || surface !== "landing" || singleScanOpen || miss) {
+      landingWedgeRef.current = createBluetoothWedgeState();
+      return;
+    }
+
+    function handleLandingKeyDown(event: KeyboardEvent) {
+      if (isEditableTarget(event.target as HTMLElement | null)) return;
+      const now = Date.now();
+      const { nextState, outcome } = consumeBluetoothKeyEvent(landingWedgeRef.current, {
+        key: event.key,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        metaKey: event.metaKey,
+        now
+      });
+      landingWedgeRef.current = nextState;
+
+      if (outcome.kind === "suppressed") {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+
+      if (outcome.kind === "scan") {
+        event.preventDefault();
+        event.stopPropagation();
+        saveScanInputMode("bluetooth");
+        onRescan();
+        onSessionSummaryChange(null);
+        setPendingInitialScan({ code: outcome.code, scannedAt: now });
+        onSessionModeChange("active");
+      }
+    }
+
+    window.addEventListener("keydown", handleLandingKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleLandingKeyDown, true);
+    };
+  }, [visible, surface, singleScanOpen, miss, onRescan, onSessionModeChange, onSessionSummaryChange]);
 
   if (surface === "summary" && sessionSummary) {
     return <ScanSessionSummary
@@ -1572,7 +1622,10 @@ function ScanPage({
   if (surface === "session") {
     return <ScanSession
       paused={!visible}
+      initialScan={pendingInitialScan}
+      onInitialScanConsumed={() => setPendingInitialScan(null)}
       onFinish={(summary) => {
+        setPendingInitialScan(null);
         onSessionSummaryChange(summary);
         onSessionModeChange("summary");
       }}
@@ -1588,17 +1641,18 @@ function ScanPage({
     <PageTitle
       eyebrow="VAULT TOOLS"
       title="Scan a bottle."
-      subtitle="Start a shelf scan for fast repeated scanning, or use single-scan review for one bottle at a time."
+      subtitle="Start a shelf scan (or pull your Bluetooth / USB scanner trigger) to keep adding bottles without leaving the scan screen."
     />
     <section className="settings-card scan-session-launch">
       <span className="eyebrow">SHELF SCAN</span>
       <h3>Start shelf scan</h3>
-      <p>Scan → save → next bottle. Enrichment runs in the background while you keep scanning.</p>
+      <p>Scan → add to inventory → next bottle. Existing bottles prompt inline so you can add 1 or more without leaving the scanner.</p>
       <button
         type="button"
         className="primary"
         onClick={() => {
           onRescan();
+          setSingleScanOpen(false);
           onSessionSummaryChange(null);
           onSessionModeChange("active");
         }}
@@ -1614,7 +1668,7 @@ function ScanPage({
         <p>
           {miss
             ? missMessage(miss.reason ?? "no_catalog", miss.upc, miss.variants)
-            : "Legacy single-scan review opens the bottle or needs-review form after each read."}
+            : "Opens a bottle’s detail or review form after one read without auto-adding to inventory."}
         </p>
         {miss
           ? <ImportReview
@@ -1625,9 +1679,16 @@ function ScanPage({
               onSearchPick={onPickMiss}
               onRescan={onRescan}
             />
-          : visible
-            ? <Scanner onProduct={onProduct} onMiss={onMiss}/>
-            : null}
+          : singleScanOpen
+            ? <>
+                {visible ? <Scanner onProduct={onProduct} onMiss={onMiss}/> : null}
+                <button type="button" className="secondary" onClick={() => setSingleScanOpen(false)}>
+                  Close single-bottle lookup
+                </button>
+              </>
+            : <button type="button" className="secondary" onClick={() => setSingleScanOpen(true)}>
+                Open single-bottle lookup
+              </button>}
       </section>
 
       <section className="scan-landing-import">
