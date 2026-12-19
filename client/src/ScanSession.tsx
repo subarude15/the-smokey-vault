@@ -163,10 +163,8 @@ export function ScanSession({
     }));
   }
 
-  async function commitPendingExisting(prompt: PendingExistingPrompt) {
+  async function commitPendingExisting(prompt: PendingExistingPrompt): Promise<boolean> {
     const quantity = clampAddQuantity(prompt.addQuantity);
-    setPendingExisting(null);
-    pendingExistingRef.current = null;
     setError("");
     setBusy(true);
     try {
@@ -179,6 +177,13 @@ export function ScanSession({
           upc: prompt.upc
         })
       });
+      if (result.action === "failed") {
+        playScanFeedback("error");
+        setError(result.message || "Could not update inventory");
+        return false;
+      }
+      setPendingExisting(null);
+      pendingExistingRef.current = null;
       setLastResult(result);
       setLastUndo(result.undo ?? null);
       applyStats(result.action);
@@ -188,26 +193,32 @@ export function ScanSession({
         action: result.action,
         message: result.message
       });
-      if (result.action === "failed") playScanFeedback("error");
-      else playScanFeedback("success");
+      playScanFeedback("success");
+      return true;
     } catch (err) {
       playScanFeedback("error");
       const message = err instanceof Error ? err.message : "Could not update inventory";
       setError(message);
-      setLastResult({
-        action: "failed",
-        upc: prompt.upc,
-        name: prompt.name,
-        table: prompt.table,
-        moduleLabel: prompt.moduleLabel,
-        message,
-        enrichmentQueued: false
-      });
-      applyStats("failed");
-      pushRecent({ upc: prompt.upc, name: prompt.name, action: "failed", message });
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  async function finishSession() {
+    const activePrompt = pendingExistingRef.current;
+    if (activePrompt) {
+      const ok = await commitPendingExisting(activePrompt);
+      if (!ok) return;
+      onFinish({
+        ...stats,
+        total: stats.total + 1,
+        updated: stats.updated + 1,
+        startedAt: startedAt.current
+      });
+      return;
+    }
+    onFinish({ ...stats, startedAt: startedAt.current });
   }
 
   function skipPendingExisting() {
@@ -247,7 +258,9 @@ export function ScanSession({
         return;
       }
       // Scanning a different bottle auto-commits the pending add so rapid shelf scanning never stalls.
-      await commitPendingExisting(activePrompt);
+      // If saving the pending bottle fails, keep its prompt and error visible instead of dropping it.
+      const committed = await commitPendingExisting(activePrompt);
+      if (!committed) return;
     }
 
     const last = lastUpcRef.current;
@@ -355,7 +368,7 @@ export function ScanSession({
         </div>
         <div className="scan-session-meta">
           <span>{elapsed}</span>
-          <button type="button" className="secondary" onClick={() => onFinish({ ...stats, startedAt: startedAt.current })}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void finishSession()}>
             Finish scanning
           </button>
         </div>
