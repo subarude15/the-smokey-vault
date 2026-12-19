@@ -6,6 +6,7 @@ import {
   enqueueBluetoothScan,
   loadScanInputMode,
   saveScanInputMode,
+  type QueuedBluetoothScan,
   type ScanInputMode
 } from "./bluetooth-scanner";
 import {
@@ -18,7 +19,7 @@ import { playScanFeedback } from "./scan-feedback";
 type Props = {
   kind: ImportKind;
   onKindChange: (kind: ImportKind) => void;
-  onUpc: (upc: string) => Promise<void>;
+  onUpc: (upc: string, scannedAt?: number) => Promise<void>;
   paused?: boolean;
   busy?: boolean;
   statusHint?: string;
@@ -38,7 +39,7 @@ export function ScanSessionScanner({
   const cameraGen = useRef(0);
   const isProcessing = useRef(false);
   const isMounted = useRef(true);
-  const scanQueueRef = useRef<string[]>([]);
+  const scanQueueRef = useRef<QueuedBluetoothScan[]>([]);
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   const [inputMode, setInputMode] = useState<ScanInputMode>(() => loadScanInputMode());
@@ -86,9 +87,9 @@ export function ScanSessionScanner({
 
   useEffect(() => {
     if (!paused && !busy && !isProcessing.current && inputMode === "bluetooth" && scanQueueRef.current.length > 0) {
-      const nextCode = scanQueueRef.current.shift();
+      const nextScan = scanQueueRef.current.shift();
       setQueuedCount(scanQueueRef.current.length);
-      if (nextCode) void processUpc(nextCode);
+      if (nextScan) void processUpc(nextScan.code, "success", nextScan.scannedAt);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drain queued Bluetooth scans when resuming
   }, [paused, busy, inputMode]);
@@ -116,7 +117,11 @@ export function ScanSessionScanner({
     }
   }
 
-  async function processUpc(upc: string, tone: "success" | "warn" | "error" = "success") {
+  async function processUpc(
+    upc: string,
+    tone: "success" | "warn" | "error" = "success",
+    scannedAt = Date.now()
+  ) {
     const trimmed = upc.trim();
     if (!trimmed || isProcessing.current) return;
     isProcessing.current = true;
@@ -124,17 +129,17 @@ export function ScanSessionScanner({
     playScanFeedback(tone);
     setStatus("Saving…");
     try {
-      await onUpc(trimmed);
+      await onUpc(trimmed, scannedAt);
     } finally {
       isProcessing.current = false;
       if (isMounted.current && !pausedRef.current) {
         if (inputModeRef.current === "bluetooth" && scanQueueRef.current.length > 0) {
-          const nextCode = scanQueueRef.current.shift();
+          const nextScan = scanQueueRef.current.shift();
           setQueuedCount(scanQueueRef.current.length);
-          if (nextCode) {
+          if (nextScan) {
             queueMicrotask(() => {
               if (isMounted.current && !pausedRef.current) {
-                void processUpc(nextCode);
+                void processUpc(nextScan.code, "success", nextScan.scannedAt);
               }
             });
             return;
@@ -151,17 +156,17 @@ export function ScanSessionScanner({
     }
   }
 
-  function handleBluetoothScan(code: string) {
+  function handleBluetoothScan(code: string, scannedAt: number) {
     setLastBluetoothCode(code);
     if (isProcessing.current || busy) {
-      const next = enqueueBluetoothScan(scanQueueRef.current, code);
+      const next = enqueueBluetoothScan(scanQueueRef.current, code, scannedAt);
       if (next.added) {
         scanQueueRef.current = next.queue;
         setQueuedCount(next.queue.length);
       }
       return;
     }
-    void processUpc(code);
+    void processUpc(code, "success", scannedAt);
   }
 
   async function startBarcodeCamera(gen: number) {

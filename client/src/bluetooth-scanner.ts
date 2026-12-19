@@ -198,14 +198,42 @@ export function isEditableTarget(
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
+export type QueuedBluetoothScan = {
+  code: string;
+  scannedAt: number;
+};
+
 export function enqueueBluetoothScan(
-  queue: readonly string[],
+  queue: readonly QueuedBluetoothScan[],
   rawCode: string,
+  scannedAt = Date.now(),
   maxSize = MAX_BLUETOOTH_QUEUE_SIZE
-): { queue: string[]; added: boolean; code: string } {
+): { queue: QueuedBluetoothScan[]; added: boolean; code: string } {
   const code = normalizeBluetoothScanCode(rawCode);
   if (!isValidBluetoothScanCode(code) || queue.length >= maxSize) {
     return { queue: [...queue], added: false, code };
   }
-  return { queue: [...queue, code], added: true, code };
+  return { queue: [...queue, { code, scannedAt }], added: true, code };
 }
+
+/**
+ * Prevents an interrupted transmission left inside the focused capture input from
+ * being concatenated onto the next scan after a stale gap, while still keeping the
+ * previous value visible until new input arrives (so manual Submit works for scanners
+ * without an Enter suffix).
+ */
+export function resolveFocusedScanInput(
+  prevValue: string,
+  nextValue: string,
+  lastInputAt: number,
+  now: number,
+  maxGapMs = DEFAULT_BLUETOOTH_MAX_GAP_MS
+): string {
+  if (!nextValue) return "";
+  if (!prevValue) return nextValue;
+  if (lastInputAt > 0 && now - lastInputAt > maxGapMs && nextValue.startsWith(prevValue) && nextValue.length > prevValue.length) {
+    return nextValue.slice(prevValue.length);
+  }
+  return nextValue;
+}
+

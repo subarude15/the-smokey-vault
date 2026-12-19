@@ -7,6 +7,7 @@ import {
   isEditableTarget,
   isValidBluetoothScanCode,
   normalizeBluetoothScanCode,
+  resolveFocusedScanInput,
   type ScanInputMode
 } from "./bluetooth-scanner";
 
@@ -54,7 +55,7 @@ export function BluetoothScanPanel({
   status,
   allowQueueWhileBusy = false
 }: {
-  onScan: (code: string) => void;
+  onScan: (code: string, scannedAt: number) => void;
   paused?: boolean;
   busy?: boolean;
   queuedCount?: number;
@@ -65,6 +66,7 @@ export function BluetoothScanPanel({
   const inputRef = useRef<HTMLInputElement>(null);
   const wedgeRef = useRef(createBluetoothWedgeState());
   const clearTimerRef = useRef<number | undefined>(undefined);
+  const lastInputAtRef = useRef(0);
   const onScanRef = useRef(onScan);
   onScanRef.current = onScan;
 
@@ -79,6 +81,8 @@ export function BluetoothScanPanel({
       inputRef.current?.focus({ preventScroll: true });
     } else {
       wedgeRef.current = createBluetoothWedgeState();
+      lastInputAtRef.current = 0;
+      setInputValue("");
       setLiveBuffer("");
     }
   }, [paused]);
@@ -99,12 +103,13 @@ export function BluetoothScanPanel({
 
     function handleWindowKeyDown(event: KeyboardEvent) {
       if (isEditableTarget(event.target as HTMLElement | null)) return;
+      const now = Date.now();
       const { nextState, outcome } = consumeBluetoothKeyEvent(wedgeRef.current, {
         key: event.key,
         ctrlKey: event.ctrlKey,
         altKey: event.altKey,
         metaKey: event.metaKey,
-        now: Date.now()
+        now
       });
       wedgeRef.current = nextState;
 
@@ -128,7 +133,7 @@ export function BluetoothScanPanel({
         event.preventDefault();
         clearStaleBuffer();
         setLiveBuffer("");
-        onScanRef.current(outcome.code);
+        onScanRef.current(outcome.code, now);
       }
     }
 
@@ -144,14 +149,27 @@ export function BluetoothScanPanel({
     const code = normalizeBluetoothScanCode(raw);
     if (!isValidBluetoothScanCode(code)) return;
     setInputValue("");
+    lastInputAtRef.current = 0;
     wedgeRef.current = createBluetoothWedgeState();
     setLiveBuffer("");
-    onScan(code);
+    onScan(code, Date.now());
   }
 
   function handleFormSubmit(event: React.FormEvent) {
     event.preventDefault();
     submitCapturedValue(inputValue);
+  }
+
+  function handleInputChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const now = Date.now();
+    const resolved = resolveFocusedScanInput(
+      inputValue,
+      event.target.value,
+      lastInputAtRef.current,
+      now
+    );
+    lastInputAtRef.current = resolved ? now : 0;
+    setInputValue(resolved);
   }
 
   function handleInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
@@ -160,6 +178,7 @@ export function BluetoothScanPanel({
       submitCapturedValue(inputValue);
     } else if (event.key === "Escape") {
       setInputValue("");
+      lastInputAtRef.current = 0;
     }
   }
 
@@ -225,7 +244,7 @@ export function BluetoothScanPanel({
           ref={inputRef}
           type="text"
           value={inputValue}
-          onChange={(event) => setInputValue(event.target.value)}
+          onChange={handleInputChange}
           onKeyDown={handleInputKeyDown}
           onFocus={() => setInputFocused(true)}
           onBlur={() => setInputFocused(false)}

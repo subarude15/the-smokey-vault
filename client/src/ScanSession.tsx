@@ -117,9 +117,9 @@ export function ScanSession({
     }));
   }
 
-  async function handleUpc(upc: string) {
+  async function handleUpc(upc: string, scannedAt = Date.now()) {
     setError("");
-    const now = Date.now();
+    const now = scannedAt;
     const last = lastUpcRef.current;
     if (last && last.upc === upc && now - last.at < SCAN_DUPLICATE_COOLDOWN_MS) {
       playScanFeedback("warn");

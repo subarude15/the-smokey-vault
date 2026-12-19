@@ -21,8 +21,10 @@ import {
   loadScanInputMode,
   MAX_BLUETOOTH_QUEUE_SIZE,
   normalizeBluetoothScanCode,
+  resolveFocusedScanInput,
   saveScanInputMode,
-  SCAN_INPUT_MODE_STORAGE_KEY
+  SCAN_INPUT_MODE_STORAGE_KEY,
+  type QueuedBluetoothScan
 } from "../client/src/bluetooth-scanner.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -189,26 +191,46 @@ test("isEditableTarget distinguishes inputs from buttons and page chrome", () =>
   assert.equal(isEditableTarget(null), false);
 });
 
-test("enqueueBluetoothScan buffers rapid-fire scans in FIFO order with cap", () => {
-  let queue: string[] = [];
-  const first = enqueueBluetoothScan(queue, "080244009250\r");
+test("enqueueBluetoothScan buffers rapid-fire scans in FIFO order with arrival timestamps and cap", () => {
+  let queue: QueuedBluetoothScan[] = [];
+  const first = enqueueBluetoothScan(queue, "080244009250\r", 1000);
   assert.equal(first.added, true);
   queue = first.queue;
 
-  const second = enqueueBluetoothScan(queue, "083300072045");
+  const second = enqueueBluetoothScan(queue, "080244009250", 4000);
   assert.equal(second.added, true);
   queue = second.queue;
 
-  assert.deepEqual(queue, ["080244009250", "083300072045"]);
+  assert.deepEqual(queue, [
+    { code: "080244009250", scannedAt: 1000 },
+    { code: "080244009250", scannedAt: 4000 }
+  ]);
 
-  const invalid = enqueueBluetoothScan(queue, "12");
+  const invalid = enqueueBluetoothScan(queue, "12", 5000);
   assert.equal(invalid.added, false);
   assert.deepEqual(invalid.queue, queue);
 
-  const fullQueue = Array.from({ length: MAX_BLUETOOTH_QUEUE_SIZE }, (_, i) => `0802440092${String(i).padStart(2, "0")}`);
-  const overflow = enqueueBluetoothScan(fullQueue, "080686001027");
+  const fullQueue: QueuedBluetoothScan[] = Array.from(
+    { length: MAX_BLUETOOTH_QUEUE_SIZE },
+    (_, i) => ({ code: `0802440092${String(i).padStart(2, "0")}`, scannedAt: 1000 + i * 100 })
+  );
+  const overflow = enqueueBluetoothScan(fullQueue, "080686001027", 9999);
   assert.equal(overflow.added, false);
   assert.equal(overflow.queue.length, MAX_BLUETOOTH_QUEUE_SIZE);
+});
+
+test("resolveFocusedScanInput resets stale partial reads when a new scan begins", () => {
+  // Normal active burst keeps appending
+  assert.equal(resolveFocusedScanInput("0802", "08024", 1000, 1020), "08024");
+  // After stale gap (> maxGapMs), an interrupted prefix is discarded when the next scan starts
+  assert.equal(
+    resolveFocusedScanInput("0802", "08020", 1000, 1000 + DEFAULT_BLUETOOTH_MAX_GAP_MS + 50),
+    "0"
+  );
+  // Clearing or editing/backspacing still works cleanly
+  assert.equal(resolveFocusedScanInput("0802", "", 1000, 5000), "");
+  assert.equal(resolveFocusedScanInput("0802", "080", 1000, 5000), "080");
+  assert.equal(resolveFocusedScanInput("", "083300072045", 0, 5000), "083300072045");
 });
 
 test("Shelf Scan and Single Scan wire Camera/Bluetooth toggle, stop camera in Bluetooth mode, and stay Keeper-only", () => {
@@ -223,6 +245,7 @@ test("Shelf Scan and Single Scan wire Camera/Bluetooth toggle, stop camera in Bl
 
   assert.ok(panelSrc.includes("isEditableTarget"));
   assert.ok(panelSrc.includes("consumeBluetoothKeyEvent"));
+  assert.ok(panelSrc.includes("resolveFocusedScanInput"));
   assert.ok(panelSrc.includes('inputMode="none"'));
 
   // Guest boundary remains unchanged
