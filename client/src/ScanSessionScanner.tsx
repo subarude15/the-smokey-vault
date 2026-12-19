@@ -1,6 +1,14 @@
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
 import { Camera } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { BluetoothScanPanel, ScanInputModeToggle } from "./BluetoothScanPanel";
+import {
+  enqueueBluetoothScan,
+  loadScanInputMode,
+  saveScanInputMode,
+  type QueuedBluetoothScan,
+  type ScanInputMode
+} from "./bluetooth-scanner";
 import {
   IMPORT_KIND_LABELS,
   IMPORT_KINDS,
@@ -11,7 +19,7 @@ import { playScanFeedback } from "./scan-feedback";
 type Props = {
   kind: ImportKind;
   onKindChange: (kind: ImportKind) => void;
-  onUpc: (upc: string) => Promise<void>;
+  onUpc: (upc: string, scannedAt?: number) => Promise<void>;
   paused?: boolean;
   busy?: boolean;
   statusHint?: string;
@@ -31,18 +39,32 @@ export function ScanSessionScanner({
   const cameraGen = useRef(0);
   const isProcessing = useRef(false);
   const isMounted = useRef(true);
-  const [status, setStatus] = useState("Point the camera at a UPC");
+  const scanQueueRef = useRef<QueuedBluetoothScan[]>([]);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const [inputMode, setInputMode] = useState<ScanInputMode>(() => loadScanInputMode());
+  const inputModeRef = useRef(inputMode);
+  inputModeRef.current = inputMode;
+  const [status, setStatus] = useState(() =>
+    loadScanInputMode() === "bluetooth" ? "Ready for Bluetooth scanner…" : "Point the camera at a UPC"
+  );
   const [manualUpc, setManualUpc] = useState("");
   const [cameraBlocked, setCameraBlocked] = useState(false);
+  const [lastBluetoothCode, setLastBluetoothCode] = useState<string | null>(null);
+  const [queuedCount, setQueuedCount] = useState(0);
 
   useEffect(() => () => {
     isMounted.current = false;
+    scanQueueRef.current = [];
     stopCamera();
   }, []);
 
   useEffect(() => {
-    if (paused || busy) {
+    if (inputMode !== "camera" || paused || busy) {
       stopCamera();
+      if (inputMode === "bluetooth" && !paused && !busy) {
+        setStatus(statusHint ?? "Ready for Bluetooth scanner…");
+      }
       return;
     }
     const gen = ++cameraGen.current;
@@ -56,12 +78,21 @@ export function ScanSessionScanner({
     };
     // statusHint is display-only; including it restarts the camera and can loop throws
     // when the parent flips busy ↔ hint during processUpc.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: kind/paused/busy only
-  }, [kind, paused, busy]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: inputMode/kind/paused/busy only
+  }, [inputMode, kind, paused, busy]);
 
   useEffect(() => {
     if (statusHint) setStatus(statusHint);
   }, [statusHint]);
+
+  useEffect(() => {
+    if (!paused && !busy && !isProcessing.current && inputMode === "bluetooth" && scanQueueRef.current.length > 0) {
+      const nextScan = scanQueueRef.current.shift();
+      setQueuedCount(scanQueueRef.current.length);
+      if (nextScan) void processUpc(nextScan.code, "success", nextScan.scannedAt);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drain queued Bluetooth scans when resuming
+  }, [paused, busy, inputMode]);
 
   function stopCamera() {
     controls.current?.stop();
@@ -71,7 +102,26 @@ export function ScanSessionScanner({
     if (video.current) video.current.srcObject = null;
   }
 
-  async function processUpc(upc: string, tone: "success" | "warn" | "error" = "success") {
+  function handleInputModeChange(next: ScanInputMode) {
+    if (next === inputMode) return;
+    setInputMode(next);
+    saveScanInputMode(next);
+    if (next === "bluetooth") {
+      stopCamera();
+      setCameraBlocked(false);
+      setStatus("Ready for Bluetooth scanner…");
+    } else {
+      scanQueueRef.current = [];
+      setQueuedCount(0);
+      setStatus("Point the camera at a UPC");
+    }
+  }
+
+  async function processUpc(
+    upc: string,
+    tone: "success" | "warn" | "error" = "success",
+    scannedAt = Date.now()
+  ) {
     const trimmed = upc.trim();
     if (!trimmed || isProcessing.current) return;
     isProcessing.current = true;
@@ -79,20 +129,51 @@ export function ScanSessionScanner({
     playScanFeedback(tone);
     setStatus("Saving…");
     try {
-      await onUpc(trimmed);
+      await onUpc(trimmed, scannedAt);
     } finally {
       isProcessing.current = false;
-      if (isMounted.current && !paused && !busy) {
-        setStatus("Scanning…");
+      if (isMounted.current && !pausedRef.current) {
+        if (inputModeRef.current === "bluetooth" && scanQueueRef.current.length > 0) {
+          const nextScan = scanQueueRef.current.shift();
+          setQueuedCount(scanQueueRef.current.length);
+          if (nextScan) {
+            queueMicrotask(() => {
+              if (isMounted.current && !pausedRef.current) {
+                void processUpc(nextScan.code, "success", nextScan.scannedAt);
+              }
+            });
+            return;
+          }
+        }
+        if (!busy) {
+          if (inputModeRef.current === "camera") {
+            setStatus("Scanning…");
+          } else {
+            setStatus("Ready for Bluetooth scanner…");
+          }
+        }
       }
     }
   }
 
+  function handleBluetoothScan(code: string, scannedAt: number) {
+    setLastBluetoothCode(code);
+    if (isProcessing.current || busy) {
+      const next = enqueueBluetoothScan(scanQueueRef.current, code, scannedAt);
+      if (next.added) {
+        scanQueueRef.current = next.queue;
+        setQueuedCount(next.queue.length);
+      }
+      return;
+    }
+    void processUpc(code, "success", scannedAt);
+  }
+
   async function startBarcodeCamera(gen: number) {
-    if (isProcessing.current || controls.current || paused || busy) return;
+    if (inputModeRef.current !== "camera" || isProcessing.current || controls.current || paused || busy) return;
     if (!window.isSecureContext || !navigator.mediaDevices) {
       setCameraBlocked(true);
-      setStatus("Live camera needs HTTPS or localhost. Enter the UPC manually below.");
+      setStatus("Live camera needs HTTPS or localhost. Switch to Bluetooth scanner or enter the UPC manually below.");
       return;
     }
     if (!video.current) {
@@ -122,7 +203,7 @@ export function ScanSessionScanner({
     } catch (error) {
       if (cameraGen.current !== gen) return;
       setCameraBlocked(true);
-      setStatus(error instanceof Error ? error.message : "Camera unavailable. Enter the UPC manually below.");
+      setStatus(error instanceof Error ? error.message : "Camera unavailable. Switch to Bluetooth scanner or enter the UPC manually below.");
     }
   }
 
@@ -152,6 +233,11 @@ export function ScanSessionScanner({
 
   return (
     <section className="scan-session-scanner">
+      <ScanInputModeToggle
+        mode={inputMode}
+        onChange={handleInputModeChange}
+        disabled={busy || isProcessing.current}
+      />
       <div className="chip-row" role="tablist" aria-label="What you are scanning">
         {IMPORT_KINDS.map((id) => (
           <button
@@ -165,11 +251,25 @@ export function ScanSessionScanner({
           </button>
         ))}
       </div>
-      <div className={`camera-frame${cameraBlocked ? " camera-blocked" : ""}`}>
-        <video ref={video} muted playsInline autoPlay />
-        {!cameraBlocked && !paused && !busy && <span className="scan-session-target" aria-hidden="true" />}
-      </div>
-      <p className="scanner-status" aria-live="polite">{status}</p>
+      {inputMode === "camera" ? (
+        <>
+          <div className={`camera-frame${cameraBlocked ? " camera-blocked" : ""}`}>
+            <video ref={video} muted playsInline autoPlay />
+            {!cameraBlocked && !paused && !busy && <span className="scan-session-target" aria-hidden="true" />}
+          </div>
+          <p className="scanner-status" aria-live="polite">{status}</p>
+        </>
+      ) : (
+        <BluetoothScanPanel
+          onScan={handleBluetoothScan}
+          paused={paused}
+          busy={busy || isProcessing.current}
+          queuedCount={queuedCount}
+          lastCode={lastBluetoothCode}
+          status={statusHint ?? status}
+          allowQueueWhileBusy
+        />
+      )}
       <form className="scan-session-manual" onSubmit={(event) => void submitManual(event)}>
         <input
           value={manualUpc}
@@ -184,10 +284,13 @@ export function ScanSessionScanner({
           Add UPC
         </button>
       </form>
-      <label className="secondary wide file-button">
-        <Camera size={18}/> Snap a barcode photo
-        <input type="file" accept="image/*" capture="environment" onChange={(event) => void photo(event)} disabled={busy || isProcessing.current}/>
-      </label>
+      {inputMode === "camera" && (
+        <label className="secondary wide file-button">
+          <Camera size={18}/> Snap a barcode photo
+          <input type="file" accept="image/*" capture="environment" onChange={(event) => void photo(event)} disabled={busy || isProcessing.current}/>
+        </label>
+      )}
     </section>
   );
 }
+

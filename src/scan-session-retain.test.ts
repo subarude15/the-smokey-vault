@@ -49,7 +49,7 @@ test("3 known bottle update remains in ScanSession", () => {
 
 test("4 camera resets after known bottle save", () => {
   // busy flip restarts the camera effect; statusHint is not a camera dependency
-  assert.ok(scannerSrc.includes("}, [kind, paused, busy]);"));
+  assert.ok(scannerSrc.includes("}, [inputMode, kind, paused, busy]);"));
   assert.ok(scannerSrc.includes('setStatus("Scanning…")'));
   assert.ok(scannerSrc.includes("statusHint is display-only"));
 });

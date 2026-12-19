@@ -1,6 +1,12 @@
 import { BrowserMultiFormatReader, IScannerControls } from "@zxing/browser";
 import { Camera } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { BluetoothScanPanel, ScanInputModeToggle } from "./BluetoothScanPanel";
+import {
+  loadScanInputMode,
+  saveScanInputMode,
+  type ScanInputMode
+} from "./bluetooth-scanner";
 import { api } from "./api";
 import {
   IMPORT_KIND_LABELS,
@@ -39,9 +45,15 @@ export function Scanner({ onProduct, onMiss }: Props) {
   const cameraGen = useRef(0);
   const isProcessing = useRef(false);
   const isMounted = useRef(true);
+  const [inputMode, setInputMode] = useState<ScanInputMode>(() => loadScanInputMode());
+  const inputModeRef = useRef(inputMode);
+  inputModeRef.current = inputMode;
   const [kind, setKind] = useState<ImportKind>("spirits");
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("Point the camera at a UPC");
+  const [lastBluetoothCode, setLastBluetoothCode] = useState<string | null>(null);
+  const [status, setStatus] = useState(() =>
+    loadScanInputMode() === "bluetooth" ? "Ready for Bluetooth scanner…" : "Point the camera at a UPC"
+  );
 
   useEffect(() => () => {
     isMounted.current = false;
@@ -53,13 +65,20 @@ export function Scanner({ onProduct, onMiss }: Props) {
     isProcessing.current = false;
     setBusy(false);
     stopCamera();
+    if (inputMode !== "camera") {
+      setStatus("Ready for Bluetooth scanner…");
+      return () => {
+        cameraGen.current += 1;
+        stopCamera();
+      };
+    }
     setStatus("Point the camera at a UPC");
     void startBarcodeCamera(gen);
     return () => {
       cameraGen.current += 1;
       stopCamera();
     };
-  }, [kind]);
+  }, [inputMode, kind]);
 
   function stopCamera() {
     controls.current?.stop();
@@ -67,6 +86,18 @@ export function Scanner({ onProduct, onMiss }: Props) {
     previewStream.current?.getTracks().forEach((track) => track.stop());
     previewStream.current = undefined;
     if (video.current) video.current.srcObject = null;
+  }
+
+  function handleInputModeChange(next: ScanInputMode) {
+    if (next === inputMode) return;
+    setInputMode(next);
+    saveScanInputMode(next);
+    if (next === "bluetooth") {
+      stopCamera();
+      setStatus("Ready for Bluetooth scanner…");
+    } else {
+      setStatus("Point the camera at a UPC");
+    }
   }
 
   function playSuccessDing() {
@@ -92,9 +123,9 @@ export function Scanner({ onProduct, onMiss }: Props) {
   }
 
   async function startBarcodeCamera(gen: number) {
-    if (isProcessing.current || controls.current) return;
+    if (inputModeRef.current !== "camera" || isProcessing.current || controls.current) return;
     if (!window.isSecureContext || !navigator.mediaDevices) {
-      setStatus("Live camera needs HTTPS or localhost. Snap a photo of the barcode instead.");
+      setStatus("Live camera needs HTTPS or localhost. Switch to Bluetooth scanner or snap a barcode photo instead.");
       return;
     }
     try {
@@ -120,7 +151,21 @@ export function Scanner({ onProduct, onMiss }: Props) {
       setStatus("Scanning…");
     } catch (error) {
       if (cameraGen.current !== gen) return;
-      setStatus(error instanceof Error ? error.message : "Camera unavailable. Snap a photo of the barcode instead.");
+      setStatus(error instanceof Error ? error.message : "Camera unavailable. Switch to Bluetooth scanner or snap a barcode photo instead.");
+    }
+  }
+
+  async function handleBluetoothScan(code: string) {
+    if (isProcessing.current) return;
+    isProcessing.current = true;
+    setBusy(true);
+    setLastBluetoothCode(code);
+    playSuccessDing();
+    try {
+      await lookupAndReview(code);
+    } finally {
+      isProcessing.current = false;
+      if (isMounted.current) setBusy(false);
     }
   }
 
@@ -183,6 +228,11 @@ export function Scanner({ onProduct, onMiss }: Props) {
 
   return (
     <section className="scan-stage">
+      <ScanInputModeToggle
+        mode={inputMode}
+        onChange={handleInputModeChange}
+        disabled={busy}
+      />
       <div className="chip-row" role="tablist" aria-label="What you are scanning">
         {IMPORT_KINDS.map((id) => (
           <button type="button" key={id} className={kind === id ? "chip active" : "chip"} onClick={() => setKind(id)} disabled={busy}>
@@ -190,17 +240,29 @@ export function Scanner({ onProduct, onMiss }: Props) {
           </button>
         ))}
       </div>
-      <div className="camera-frame">
-        <video ref={video} muted playsInline autoPlay />
-      </div>
+      {inputMode === "camera" ? (
+        <div className="camera-frame">
+          <video ref={video} muted playsInline autoPlay />
+        </div>
+      ) : (
+        <BluetoothScanPanel
+          onScan={(code) => void handleBluetoothScan(code)}
+          busy={busy}
+          lastCode={lastBluetoothCode}
+          status={status}
+        />
+      )}
       <p className="scanner-hint">
         One scan opens the bottle. Mixers skip the catalogs. Beer uses vault, cache, Open Food Facts, then COLA last. Label + Catalog.beer on a miss.
       </p>
-      <label className="secondary wide file-button">
-        <Camera size={18}/> Snap a barcode photo
-        <input type="file" accept="image/*" capture="environment" onChange={photo} disabled={busy}/>
-      </label>
+      {inputMode === "camera" && (
+        <label className="secondary wide file-button">
+          <Camera size={18}/> Snap a barcode photo
+          <input type="file" accept="image/*" capture="environment" onChange={photo} disabled={busy}/>
+        </label>
+      )}
       <p className="scanner-status">{status}</p>
     </section>
   );
 }
+

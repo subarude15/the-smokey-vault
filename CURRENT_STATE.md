@@ -1,10 +1,11 @@
 # Smokey Vault — Current Development State
 
-Last updated: 2026-12-05
+Last updated: 2026-12-19
 
 ## Current position
 
 Most recently ready for review:
+- **Keeper Bluetooth Barcode Scanner Mode (Camera vs Bluetooth HID)** (`client/src/bluetooth-scanner.ts`, `client/src/BluetoothScanPanel.tsx`, `client/src/ScanSessionScanner.tsx`, `client/src/Scanner.tsx`, `client/src/styles.css`, `src/bluetooth-scanner.test.ts`). Adds a persisted **Camera** / **Bluetooth scanner** input toggle to both Shelf Scan and Single Scan for paired Bluetooth HID keyboard-wedge scanners (such as Eyoyo EY-009L), stopping the camera in Bluetooth mode, capturing Enter/Tab-terminated scans via both a no-soft-keyboard capture input (`inputMode="none"`) and a page-level wedge listener (pausing cleanly when away and ignoring editable targets), and queuing rapid-fire Shelf Scan reads while a save is in flight.
 - **Guest bartender tips on Tips page** (`src/speakeasy-shared.ts`, `client/src/TipJarPage.tsx`, `client/src/App.tsx`, `src/guest-bartender-tips.test.ts`). Keeper guest-bartender Cash App / Venmo / PayPal / Apple Cash publish through existing `PUBLIC_SETTING_KEYS` + `/api/house`; Tips shows tip handles only when enabled with a handle set, and Keeper `saveSettings` now syncs into `house.settings` so Tip Jar updates without a reload. Guests still cannot write settings.
 - **Fix: Guest "On Tap" links bounced to Home** (`client/src/shell-nav.ts`, `src/shell-nav.test.ts`). `PAGE_TAB` no longer maps `taps → brewery`, so switching off the guest Brewery Lab tab no longer silently disables the On Tap page that the Overview stat card / "All handles" link to. Also reverts the broken `dada68b` App.tsx edit (duplicated `navigate` body → client build failure).
 - **Merch 2-Photo Uploads, Editing & Deep-Link Sharing** (`src/db.ts`, `src/speakeasy-shared.ts`, `src/speakeasy.ts`, `src/server.ts`, `client/src/merch-deep-link.ts`, `client/src/merch-share.ts`, `client/src/MerchPage.tsx`, `client/src/App.tsx`, `client/src/styles.css`, `src/merch.test.ts`). Adds `merch_items.image_url_2` (migrated via `ensureColumn`), replaces the URL-only merch input with two shared `ImageField` upload slots (phone camera, file picker, paste, drag/drop, optional URL), adds Keeper editing + availability control, adds a focused merch detail view with 2-photo switcher & full-size lightbox, and wires guest-safe `GET /api/merch/:id` + `?merch=<id>` deep-link sharing (Web Share API → Clipboard → selectable URL fallback).

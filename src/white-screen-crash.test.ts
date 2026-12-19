@@ -331,7 +331,7 @@ test("legacy + shelf scan client wiring does not open blank views after save", (
   assert.ok(appSrc.includes("shelfSessionMode") || appSrc.includes('surface === "session"'));
   assert.match(appSrc, /<ScanSession/);
   assert.match(scanSessionScannerSrc, /statusHint is display-only/);
-  assert.match(scanSessionScannerSrc, /}, \[kind, paused, busy\]\);/);
+  assert.match(scanSessionScannerSrc, /}, \[inputMode, kind, paused, busy\]\);/);
 });
 
 test("guest bottle detail hides EnrichmentPanel; keeper retains it", () => {
