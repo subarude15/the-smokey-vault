@@ -75,9 +75,12 @@ export function isValidBluetoothScanCode(
   return normalized.length >= minLength;
 }
 
+export const TRAILING_TERMINATOR_SUPPRESS_MS = 150;
+
 export type BluetoothWedgeState = {
   buffer: string;
   lastKeyAt: number;
+  lastScanAt?: number;
 };
 
 export type BluetoothKeyInput = {
@@ -90,12 +93,13 @@ export type BluetoothKeyInput = {
 
 export type BluetoothKeyOutcome =
   | { kind: "scan"; code: string; preventDefault: true }
+  | { kind: "suppressed"; preventDefault: true }
   | { kind: "buffered"; buffer: string; preventDefault: false }
   | { kind: "cleared"; preventDefault: false }
   | { kind: "ignored"; preventDefault: false };
 
 export function createBluetoothWedgeState(): BluetoothWedgeState {
-  return { buffer: "", lastKeyAt: 0 };
+  return { buffer: "", lastKeyAt: 0, lastScanAt: 0 };
 }
 
 export function consumeBluetoothKeyEvent(
@@ -141,13 +145,19 @@ export function consumeBluetoothKeyEvent(
       };
     }
     return {
-      nextState: { buffer: trimmed, lastKeyAt: event.now },
+      nextState: { buffer: trimmed, lastKeyAt: event.now, lastScanAt: state.lastScanAt ?? 0 },
       outcome: { kind: "buffered", buffer: trimmed, preventDefault: false }
     };
   }
 
   if (event.key === "Enter" || event.key === "Tab") {
     if (!isFresh) {
+      if (state.lastScanAt && event.now - state.lastScanAt <= TRAILING_TERMINATOR_SUPPRESS_MS) {
+        return {
+          nextState: createBluetoothWedgeState(),
+          outcome: { kind: "suppressed", preventDefault: true }
+        };
+      }
       return {
         nextState: createBluetoothWedgeState(),
         outcome: { kind: "ignored", preventDefault: false }
@@ -156,7 +166,7 @@ export function consumeBluetoothKeyEvent(
     const code = normalizeBluetoothScanCode(state.buffer);
     if (code.length >= minLength) {
       return {
-        nextState: createBluetoothWedgeState(),
+        nextState: { buffer: "", lastKeyAt: 0, lastScanAt: event.now },
         outcome: { kind: "scan", code, preventDefault: true }
       };
     }
@@ -181,7 +191,7 @@ export function consumeBluetoothKeyEvent(
 
     const nextBuffer = (base + event.key).slice(0, MAX_BLUETOOTH_BUFFER_LENGTH);
     return {
-      nextState: { buffer: nextBuffer, lastKeyAt: event.now },
+      nextState: { buffer: nextBuffer, lastKeyAt: event.now, lastScanAt: state.lastScanAt ?? 0 },
       outcome: { kind: "buffered", buffer: nextBuffer, preventDefault: false }
     };
   }

@@ -258,6 +258,16 @@ export function ScanSessionScanner({
             {!cameraBlocked && !paused && !busy && <span className="scan-session-target" aria-hidden="true" />}
           </div>
           <p className="scanner-status" aria-live="polite">{status}</p>
+          {cameraBlocked && (
+            <button
+              type="button"
+              className="secondary wide scan-switch-bt"
+              onClick={() => handleInputModeChange("bluetooth")}
+              disabled={busy || isProcessing.current}
+            >
+              Use Bluetooth / USB scanner instead
+            </button>
+          )}
         </>
       ) : (
         <BluetoothScanPanel

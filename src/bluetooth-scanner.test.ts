@@ -24,11 +24,13 @@ import {
   resolveFocusedScanInput,
   saveScanInputMode,
   SCAN_INPUT_MODE_STORAGE_KEY,
+  TRAILING_TERMINATOR_SUPPRESS_MS,
   type QueuedBluetoothScan
 } from "../client/src/bluetooth-scanner.ts";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const sessionScannerSrc = readFileSync(join(root, "client/src/ScanSessionScanner.tsx"), "utf8");
+const sessionSrc = readFileSync(join(root, "client/src/ScanSession.tsx"), "utf8");
 const singleScannerSrc = readFileSync(join(root, "client/src/Scanner.tsx"), "utf8");
 const panelSrc = readFileSync(join(root, "client/src/BluetoothScanPanel.tsx"), "utf8");
 const appSrc = readFileSync(join(root, "client/src/App.tsx"), "utf8");
@@ -252,3 +254,33 @@ test("Shelf Scan and Single Scan wire Camera/Bluetooth toggle, stop camera in Bl
   assert.ok(shellSrc.includes('"scan"'));
   assert.ok(appSrc.includes('{admin && (page === "scan" || shelfSessionMode !== "idle")'));
 });
+
+test("Bluetooth wedge suppresses trailing duplicate Enter (CRLF) within 150ms without blocking later Enter", () => {
+  const { state, lastOutcome } = feedKeys([..."080244009250", "Enter"], { startAt: 1000, stepMs: 10 });
+  assert.equal(lastOutcome?.kind, "scan");
+  const scanAt = state.lastScanAt ?? 0;
+  assert.ok(scanAt > 0);
+
+  // Immediate trailing Enter (e.g. \r\n) is suppressed so focused buttons are never clicked
+  const trailing = consumeBluetoothKeyEvent(state, { key: "Enter", now: scanAt + 20 });
+  assert.deepEqual(trailing.outcome, { kind: "suppressed", preventDefault: true });
+
+  // A deliberate manual Enter well after the scan passes through normally
+  const later = consumeBluetoothKeyEvent(state, {
+    key: "Enter",
+    now: scanAt + TRAILING_TERMINATOR_SUPPRESS_MS + 50
+  });
+  assert.deepEqual(later.outcome, { kind: "ignored", preventDefault: false });
+});
+
+test("ScanPage collapses Single Scan behind explicit button, auto-starts Shelf Scan on hardware scan, and ScanSession prompts inline for existing bottles", () => {
+  assert.ok(appSrc.includes("Open single-bottle lookup"));
+  assert.ok(appSrc.includes("singleScanOpen"));
+  assert.ok(appSrc.includes("initialScan={pendingInitialScan}"));
+
+  assert.ok(sessionSrc.includes("promptExisting: true"));
+  assert.ok(sessionSrc.includes("/admin/inventory/scan-session/add-existing"));
+  assert.ok(sessionSrc.includes("scan-session-confirm"));
+  assert.ok(sessionScannerSrc.includes("Use Bluetooth / USB scanner instead"));
+});
+

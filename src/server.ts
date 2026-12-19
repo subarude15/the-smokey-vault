@@ -98,6 +98,7 @@ import {
 } from "./ai_client.js";
 import { recordUnlockFailure, recordUnlockSuccess, unlockWaitMs, type PinAttempts } from "./pin_guard.js";
 import {
+  addScanSessionExistingQuantity,
   saveScanSessionBottle,
   undoScanSessionMutation,
   type ScanSessionUndo
@@ -566,7 +567,7 @@ app.post<{ Body: { limit?: number } }>("/api/admin/enrichment/legacy-beer-audit"
 });
 
 
-app.post<{ Body: { code?: string; kind?: string } }>("/api/admin/inventory/scan-session/save", {
+app.post<{ Body: { code?: string; kind?: string; quantity?: number; promptExisting?: boolean } }>("/api/admin/inventory/scan-session/save", {
   schema: { tags: ["Admin"], summary: "Identify and save a scanned bottle during a shelf scan session" }
 }, async (request, reply) => {
   if (requireAdmin(request, reply)) return;
@@ -576,7 +577,40 @@ app.post<{ Body: { code?: string; kind?: string } }>("/api/admin/inventory/scan-
   if (!kind || !isImportKind(kind)) {
     return reply.code(400).send({ error: "kind must be spirits, wines, beer, or mixers" });
   }
-  return saveScanSessionBottle({ code, kind });
+  const quantity = request.body?.quantity;
+  if (quantity !== undefined && (!Number.isInteger(quantity) || quantity < 1 || quantity > 99)) {
+    return reply.code(400).send({ error: "quantity must be an integer between 1 and 99" });
+  }
+  return saveScanSessionBottle({
+    code,
+    kind,
+    quantity,
+    promptExisting: Boolean(request.body?.promptExisting)
+  });
+});
+
+app.post<{ Body: { table?: string; id?: number; quantity?: number; upc?: string } }>("/api/admin/inventory/scan-session/add-existing", {
+  schema: { tags: ["Admin"], summary: "Add one or more bottles to an existing inventory row during a shelf scan session" }
+}, async (request, reply) => {
+  if (requireAdmin(request, reply)) return;
+  const table = request.body?.table;
+  const id = Number(request.body?.id);
+  const quantity = request.body?.quantity ?? 1;
+  if (table !== "spirits" && table !== "packaged_beer" && table !== "wines") {
+    return reply.code(400).send({ error: "Unsupported inventory table" });
+  }
+  if (!Number.isInteger(id) || id <= 0) {
+    return reply.code(400).send({ error: "Valid id is required" });
+  }
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+    return reply.code(400).send({ error: "quantity must be an integer between 1 and 99" });
+  }
+  return addScanSessionExistingQuantity({
+    table,
+    id,
+    quantity,
+    upc: typeof request.body?.upc === "string" ? request.body.upc : undefined
+  });
 });
 
 app.post<{ Body: ScanSessionUndo }>("/api/admin/inventory/scan-session/undo", {

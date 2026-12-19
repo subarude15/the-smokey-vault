@@ -37,8 +37,15 @@ import {
 } from "./lookup-shared.js";
 
 export const SCAN_DUPLICATE_COOLDOWN_MS = 2500;
+export const MAX_SCAN_ADD_QUANTITY = 99;
 
-export type ScanSessionAction = "added" | "updated" | "needs_review" | "duplicate" | "failed";
+export type ScanSessionAction =
+  | "added"
+  | "updated"
+  | "confirm_existing"
+  | "needs_review"
+  | "duplicate"
+  | "failed";
 
 export type ScanSessionUndo = {
   table: ImportTable;
@@ -52,6 +59,7 @@ export type ScanSessionSaveResult = {
   upc: string;
   name: string;
   table: ImportTable | null;
+  existingId?: number;
   moduleLabel: string;
   message: string;
   quantityField?: string;
@@ -61,6 +69,12 @@ export type ScanSessionSaveResult = {
   reason?: MissReason;
   undo?: ScanSessionUndo;
 };
+
+export function normalizeScanAddQuantity(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed) || parsed < 1) return 1;
+  return Math.min(MAX_SCAN_ADD_QUANTITY, Math.floor(parsed));
+}
 
 const SCAN_TABLES = new Set<ImportTable>(["spirits", "packaged_beer", "wines"]);
 
@@ -262,9 +276,57 @@ function updateInventoryRow(table: ImportTable, id: number, body: Record<string,
   return db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(id) as Record<string, unknown>;
 }
 
+export function addScanSessionExistingQuantity(options: {
+  table: ImportTable;
+  id: number;
+  quantity?: number;
+  upc?: string;
+}): ScanSessionSaveResult {
+  const table = options.table;
+  const id = Number(options.id);
+  const upc = String(options.upc ?? "").trim();
+  const base = {
+    upc,
+    table: SCAN_TABLES.has(table) ? table : null,
+    moduleLabel: SCAN_TABLES.has(table) ? MODULE_LABELS[table] : "Inventory",
+    enrichmentQueued: false
+  };
+  if (!SCAN_TABLES.has(table) || !Number.isFinite(id) || id <= 0) {
+    return { ...base, action: "failed", name: upc || "Bottle", message: "Existing bottle record is invalid." };
+  }
+  const snapshot = db.prepare(`SELECT * FROM ${table} WHERE id=?`).get(id) as Record<string, unknown> | undefined;
+  if (!snapshot) {
+    return { ...base, action: "failed", name: upc || "Bottle", message: "Existing bottle record was not found." };
+  }
+  const delta = normalizeScanAddQuantity(options.quantity);
+  const field = quantityFieldForTable(table);
+  const before = readQuantity(table, snapshot);
+  const after = before + delta;
+  const updatedBody = writeQuantity(table, snapshot, after);
+  const saved = updateInventoryRow(table, id, updatedBody);
+  const enrichmentQueued = queueEnrichment(table, id, saved);
+  const code = upc || String(saved.upc ?? "").trim();
+  return {
+    action: "updated",
+    upc: code,
+    name: String(saved.name ?? snapshot.name ?? "Bottle"),
+    table,
+    existingId: id,
+    moduleLabel: MODULE_LABELS[table],
+    message: `Added ${delta} to existing inventory. ${field.replace("_", " ")} updated: ${before} → ${after}.`,
+    quantityField: field,
+    quantityBefore: before,
+    quantityAfter: after,
+    enrichmentQueued,
+    undo: { table, id, action: "updated", snapshot }
+  };
+}
+
 export async function saveScanSessionBottle(options: {
   code: string;
   kind: ImportKind;
+  quantity?: number;
+  promptExisting?: boolean;
 }): Promise<ScanSessionSaveResult> {
   const upc = String(options.code ?? "").trim();
   const kind = options.kind;
@@ -292,23 +354,27 @@ export async function saveScanSessionBottle(options: {
       }
       const field = quantityFieldForTable(table);
       const before = readQuantity(table, snapshot);
-      const after = before + 1;
-      const updatedBody = writeQuantity(table, snapshot, after);
-      const saved = updateInventoryRow(table, id, updatedBody);
-      const enrichmentQueued = queueEnrichment(table, id, saved);
-      return {
-        action: "updated",
-        upc: code,
-        name: lookupName({ ...lookup, product: saved }) || name || String(saved.name ?? "Bottle"),
+      if (options.promptExisting) {
+        const resolvedName = lookupName({ ...lookup, product: snapshot }) || name || String(snapshot.name ?? "Bottle");
+        return {
+          action: "confirm_existing",
+          upc: code,
+          name: resolvedName,
+          table,
+          existingId: id,
+          moduleLabel: MODULE_LABELS[table],
+          message: `${resolvedName} is already in ${MODULE_LABELS[table]} (${before} in stock).`,
+          quantityField: field,
+          quantityBefore: before,
+          enrichmentQueued: false
+        };
+      }
+      return addScanSessionExistingQuantity({
         table,
-        moduleLabel: MODULE_LABELS[table],
-        message: `Already in vault. ${field.replace("_", " ")} updated: ${before} → ${after}.`,
-        quantityField: field,
-        quantityBefore: before,
-        quantityAfter: after,
-        enrichmentQueued,
-        undo: { table, id, action: "updated", snapshot }
-      };
+        id,
+        quantity: options.quantity,
+        upc: code
+      });
     }
 
     if (lookup.reason || lookup.source === "not_found" || !lookupHasName(lookup.product)) {

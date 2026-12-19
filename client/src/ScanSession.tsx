@@ -1,13 +1,21 @@
-import { useMemo, useRef, useState } from "react";
-import { CheckCircle2, CircleAlert, RotateCcw, ScanBarcode, XCircle } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, CircleAlert, Minus, Plus, RotateCcw, ScanBarcode, XCircle } from "lucide-react";
 import { api } from "./api";
 import { type ImportKind } from "./catalog";
 import { ScanSessionScanner } from "./ScanSessionScanner";
 import { playScanFeedback } from "./scan-feedback";
 
 export const SCAN_DUPLICATE_COOLDOWN_MS = 2500;
+const SAME_PROMPT_BOUNCE_MS = 600;
+const QUICK_ADD_QUANTITIES = [1, 2, 6, 12] as const;
 
-type ScanSessionAction = "added" | "updated" | "needs_review" | "duplicate" | "failed";
+type ScanSessionAction =
+  | "added"
+  | "updated"
+  | "confirm_existing"
+  | "needs_review"
+  | "duplicate"
+  | "failed";
 
 type ScanSessionUndo = {
   table: "spirits" | "packaged_beer" | "wines";
@@ -21,6 +29,7 @@ type ScanSessionSaveResult = {
   upc: string;
   name: string;
   table: "spirits" | "packaged_beer" | "wines" | null;
+  existingId?: number;
   moduleLabel: string;
   message: string;
   quantityField?: string;
@@ -28,6 +37,17 @@ type ScanSessionSaveResult = {
   quantityAfter?: number;
   enrichmentQueued: boolean;
   undo?: ScanSessionUndo;
+};
+
+type PendingExistingPrompt = {
+  upc: string;
+  name: string;
+  table: "spirits" | "packaged_beer" | "wines";
+  id: number;
+  moduleLabel: string;
+  quantityBefore: number;
+  addQuantity: number;
+  promptedAt: number;
 };
 
 type RecentScan = {
@@ -51,9 +71,20 @@ function emptyStats(): SessionStats {
   return { total: 0, added: 0, updated: 0, needsReview: 0, failed: 0 };
 }
 
+function unitLabel(table: "spirits" | "packaged_beer" | "wines", quantity: number) {
+  if (table === "packaged_beer") return quantity === 1 ? "beer" : "beers";
+  return quantity === 1 ? "bottle" : "bottles";
+}
+
+function clampAddQuantity(value: number) {
+  if (!Number.isFinite(value) || value < 1) return 1;
+  return Math.min(99, Math.floor(value));
+}
+
 function resultLabel(action: ScanSessionAction) {
   if (action === "added") return "Added";
   if (action === "updated") return "Updated";
+  if (action === "confirm_existing") return "Existing bottle";
   if (action === "needs_review") return "Needs review";
   if (action === "duplicate") return "Already scanned";
   return "Failed";
@@ -61,7 +92,7 @@ function resultLabel(action: ScanSessionAction) {
 
 function resultIcon(action: ScanSessionAction) {
   if (action === "added" || action === "updated") return <CheckCircle2 size={16}/>;
-  if (action === "needs_review" || action === "duplicate") return <CircleAlert size={16}/>;
+  if (action === "needs_review" || action === "duplicate" || action === "confirm_existing") return <CircleAlert size={16}/>;
   return <XCircle size={16}/>;
 }
 
@@ -77,13 +108,17 @@ export function ScanSession({
   onFinish,
   onReview,
   onViewBottle,
-  paused = false
+  paused = false,
+  initialScan = null,
+  onInitialScanConsumed
 }: {
   onFinish: (summary: SessionStats & { startedAt: number }) => void;
   onReview?: () => void;
   onViewBottle?: (table: "spirits" | "packaged_beer" | "wines", id: number) => void;
   /** Pause the camera when the Scan tab is parked (session still active). */
   paused?: boolean;
+  initialScan?: { code: string; scannedAt: number } | null;
+  onInitialScanConsumed?: () => void;
 }) {
   const [kind, setKind] = useState<ImportKind>("spirits");
   const [busy, setBusy] = useState(false);
@@ -91,6 +126,9 @@ export function ScanSession({
   const [recent, setRecent] = useState<RecentScan[]>([]);
   const [lastResult, setLastResult] = useState<ScanSessionSaveResult | null>(null);
   const [lastUndo, setLastUndo] = useState<ScanSessionUndo | null>(null);
+  const [pendingExisting, setPendingExisting] = useState<PendingExistingPrompt | null>(null);
+  const pendingExistingRef = useRef<PendingExistingPrompt | null>(null);
+  pendingExistingRef.current = pendingExisting;
   const [error, setError] = useState("");
   const startedAt = useRef(Date.now());
   const lastUpcRef = useRef<{ upc: string; at: number } | null>(null);
@@ -102,6 +140,14 @@ export function ScanSession({
     return minutes === 1 ? "1 min" : `${minutes} min`;
   }, [stats.total, recent.length]);
 
+  useEffect(() => {
+    if (!initialScan || paused) return;
+    const { code, scannedAt } = initialScan;
+    onInitialScanConsumed?.();
+    void handleUpc(code, scannedAt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- consume handed-off scan once
+  }, [initialScan, paused]);
+
   function pushRecent(entry: Omit<RecentScan, "id" | "at">) {
     recentId.current += 1;
     setRecent((current) => [{ id: recentId.current, at: Date.now(), ...entry }, ...current].slice(0, 10));
@@ -109,7 +155,7 @@ export function ScanSession({
 
   function applyStats(action: ScanSessionAction) {
     setStats((current) => ({
-      total: current.total + (action === "duplicate" ? 0 : 1),
+      total: current.total + (action === "duplicate" || action === "confirm_existing" ? 0 : 1),
       added: current.added + (action === "added" ? 1 : 0),
       updated: current.updated + (action === "updated" ? 1 : 0),
       needsReview: current.needsReview + (action === "needs_review" ? 1 : 0),
@@ -117,9 +163,106 @@ export function ScanSession({
     }));
   }
 
+  async function commitPendingExisting(prompt: PendingExistingPrompt): Promise<boolean> {
+    const quantity = clampAddQuantity(prompt.addQuantity);
+    setError("");
+    setBusy(true);
+    try {
+      const result = await api<ScanSessionSaveResult>("/admin/inventory/scan-session/add-existing", {
+        method: "POST",
+        body: JSON.stringify({
+          table: prompt.table,
+          id: prompt.id,
+          quantity,
+          upc: prompt.upc
+        })
+      });
+      if (result.action === "failed") {
+        playScanFeedback("error");
+        setError(result.message || "Could not update inventory");
+        return false;
+      }
+      setPendingExisting(null);
+      pendingExistingRef.current = null;
+      setLastResult(result);
+      setLastUndo(result.undo ?? null);
+      applyStats(result.action);
+      pushRecent({
+        upc: result.upc,
+        name: result.name,
+        action: result.action,
+        message: result.message
+      });
+      playScanFeedback("success");
+      return true;
+    } catch (err) {
+      playScanFeedback("error");
+      const message = err instanceof Error ? err.message : "Could not update inventory";
+      setError(message);
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function finishSession() {
+    const activePrompt = pendingExistingRef.current;
+    if (activePrompt) {
+      const ok = await commitPendingExisting(activePrompt);
+      if (!ok) return;
+      onFinish({
+        ...stats,
+        total: stats.total + 1,
+        updated: stats.updated + 1,
+        startedAt: startedAt.current
+      });
+      return;
+    }
+    onFinish({ ...stats, startedAt: startedAt.current });
+  }
+
+  function skipPendingExisting() {
+    setPendingExisting(null);
+    pendingExistingRef.current = null;
+  }
+
+  function adjustPendingQuantity(nextQuantity: number) {
+    setPendingExisting((current) => {
+      if (!current) return null;
+      const updated = { ...current, addQuantity: clampAddQuantity(nextQuantity) };
+      pendingExistingRef.current = updated;
+      return updated;
+    });
+  }
+
   async function handleUpc(upc: string, scannedAt = Date.now()) {
     setError("");
     const now = scannedAt;
+    const activePrompt = pendingExistingRef.current;
+
+    if (activePrompt) {
+      if (activePrompt.upc === upc) {
+        if (now - activePrompt.promptedAt < SAME_PROMPT_BOUNCE_MS) {
+          playScanFeedback("warn");
+          return;
+        }
+        const bumped: PendingExistingPrompt = {
+          ...activePrompt,
+          addQuantity: clampAddQuantity(activePrompt.addQuantity + 1),
+          promptedAt: now
+        };
+        pendingExistingRef.current = bumped;
+        setPendingExisting(bumped);
+        lastUpcRef.current = { upc, at: now };
+        playScanFeedback("success");
+        return;
+      }
+      // Scanning a different bottle auto-commits the pending add so rapid shelf scanning never stalls.
+      // If saving the pending bottle fails, keep its prompt and error visible instead of dropping it.
+      const committed = await commitPendingExisting(activePrompt);
+      if (!committed) return;
+    }
+
     const last = lastUpcRef.current;
     if (last && last.upc === upc && now - last.at < SCAN_DUPLICATE_COOLDOWN_MS) {
       playScanFeedback("warn");
@@ -141,8 +284,24 @@ export function ScanSession({
     try {
       const result = await api<ScanSessionSaveResult>("/admin/inventory/scan-session/save", {
         method: "POST",
-        body: JSON.stringify({ code: upc, kind })
+        body: JSON.stringify({ code: upc, kind, promptExisting: true })
       });
+      if (result.action === "confirm_existing" && result.table && result.existingId) {
+        const prompt: PendingExistingPrompt = {
+          upc: result.upc,
+          name: result.name,
+          table: result.table,
+          id: result.existingId,
+          moduleLabel: result.moduleLabel,
+          quantityBefore: result.quantityBefore ?? 0,
+          addQuantity: 1,
+          promptedAt: now
+        };
+        pendingExistingRef.current = prompt;
+        setPendingExisting(prompt);
+        playScanFeedback("warn");
+        return;
+      }
       setLastResult(result);
       setLastUndo(result.undo ?? null);
       applyStats(result.action);
@@ -205,11 +364,11 @@ export function ScanSession({
         <div>
           <span className="eyebrow">SHELF SCAN</span>
           <h2>Scan inventory</h2>
-          <p>Scan → save → next bottle. Enrichment runs in the background.</p>
+          <p>Scan → add to inventory → next bottle. Enrichment runs in the background.</p>
         </div>
         <div className="scan-session-meta">
           <span>{elapsed}</span>
-          <button type="button" className="secondary" onClick={() => onFinish({ ...stats, startedAt: startedAt.current })}>
+          <button type="button" className="secondary" disabled={busy} onClick={() => void finishSession()}>
             Finish scanning
           </button>
         </div>
@@ -225,6 +384,82 @@ export function ScanSession({
             paused={paused}
             statusHint={busy ? "Saving…" : paused ? "Shelf scan paused — return to Scan to continue" : undefined}
           />
+          {pendingExisting && (
+            <form
+              className="scan-session-confirm"
+              aria-live="polite"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void commitPendingExisting(pendingExisting);
+              }}
+            >
+              <div className="scan-session-result-head">
+                <CircleAlert size={18}/>
+                <strong>{pendingExisting.name}</strong>
+              </div>
+              <p className="scan-session-confirm-copy">
+                Already in {pendingExisting.moduleLabel} (currently <strong>{pendingExisting.quantityBefore}</strong> in stock). Add{" "}
+                <strong>{pendingExisting.addQuantity} {unitLabel(pendingExisting.table, pendingExisting.addQuantity)}</strong> to{" "}
+                <strong>{pendingExisting.name}</strong>’s existing inventory?
+              </p>
+              <div className="scan-session-qty-row">
+                <div className="scan-session-stepper" role="group" aria-label="Quantity to add">
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-label="Decrease quantity"
+                    disabled={busy || pendingExisting.addQuantity <= 1}
+                    onClick={() => adjustPendingQuantity(pendingExisting.addQuantity - 1)}
+                  >
+                    <Minus size={16}/>
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={99}
+                    inputMode="numeric"
+                    aria-label="Quantity to add"
+                    value={pendingExisting.addQuantity}
+                    disabled={busy}
+                    onChange={(event) => adjustPendingQuantity(Number.parseInt(event.target.value, 10))}
+                  />
+                  <button
+                    type="button"
+                    className="secondary"
+                    aria-label="Increase quantity"
+                    disabled={busy || pendingExisting.addQuantity >= 99}
+                    onClick={() => adjustPendingQuantity(pendingExisting.addQuantity + 1)}
+                  >
+                    <Plus size={16}/>
+                  </button>
+                </div>
+                <div className="scan-session-qty-presets">
+                  {QUICK_ADD_QUANTITIES.map((qty) => (
+                    <button
+                      type="button"
+                      key={qty}
+                      className={pendingExisting.addQuantity === qty ? "chip active" : "chip"}
+                      disabled={busy}
+                      onClick={() => adjustPendingQuantity(qty)}
+                    >
+                      +{qty}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="scan-session-result-actions">
+                <button type="submit" className="primary" disabled={busy}>
+                  Add {pendingExisting.addQuantity} {unitLabel(pendingExisting.table, pendingExisting.addQuantity)}
+                </button>
+                <button type="button" className="secondary" disabled={busy} onClick={skipPendingExisting}>
+                  Skip
+                </button>
+              </div>
+              <p className="scan-session-confirm-hint">
+                Scan this bottle again to +1, or scan the next bottle to add {pendingExisting.addQuantity} and continue.
+              </p>
+            </form>
+          )}
           {lastResult && (
             <article className={`scan-session-result scan-session-result-${lastResult.action}`} aria-live="polite">
               <div className="scan-session-result-head">

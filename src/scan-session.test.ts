@@ -321,3 +321,77 @@ test("manual save endpoint uses same pipeline as scanned code", async () => {
     cleanup();
   }
 });
+
+test("promptExisting returns confirm_existing without mutating stock, then add-existing adds X bottles with undo", async () => {
+  cleanup();
+  const spirit = insertSpirit({ upc: `${PREFIX}014`, stock_count: 2 });
+  const token = createTestAdminToken();
+  try {
+    // Unauthorized add-existing is rejected
+    const unauth = await app.inject({
+      method: "POST",
+      url: "/api/admin/inventory/scan-session/add-existing",
+      payload: { table: "spirits", id: spirit.id, quantity: 3 }
+    });
+    assert.equal(unauth.statusCode, 401);
+
+    // Invalid quantity is rejected with 400
+    const invalidQty = await app.inject({
+      method: "POST",
+      url: "/api/admin/inventory/scan-session/add-existing",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { table: "spirits", id: spirit.id, quantity: 0 }
+    });
+    assert.equal(invalidQty.statusCode, 400);
+
+    // Scanning with promptExisting=true returns confirm_existing and leaves stock unchanged
+    const promptRes = await app.inject({
+      method: "POST",
+      url: "/api/admin/inventory/scan-session/save",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { code: spirit.upc, kind: "spirits", promptExisting: true }
+    });
+    assert.equal(promptRes.statusCode, 200);
+    const promptBody = promptRes.json() as {
+      action: string;
+      existingId?: number;
+      quantityBefore?: number;
+      table: string;
+    };
+    assert.equal(promptBody.action, "confirm_existing");
+    assert.equal(promptBody.existingId, spirit.id);
+    assert.equal(promptBody.quantityBefore, 2);
+    assert.equal(promptBody.table, "spirits");
+    const unchanged = db.prepare("SELECT stock_count FROM spirits WHERE id=?").get(spirit.id) as { stock_count: number };
+    assert.equal(unchanged.stock_count, 2);
+
+    // Confirming add-existing with quantity=3 updates 2 -> 5 and returns undo snapshot
+    const addRes = await app.inject({
+      method: "POST",
+      url: "/api/admin/inventory/scan-session/add-existing",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { table: "spirits", id: spirit.id, quantity: 3, upc: spirit.upc }
+    });
+    assert.equal(addRes.statusCode, 200);
+    const addBody = addRes.json() as {
+      action: string;
+      quantityBefore: number;
+      quantityAfter: number;
+      undo?: Parameters<typeof undoScanSessionMutation>[0];
+    };
+    assert.equal(addBody.action, "updated");
+    assert.equal(addBody.quantityBefore, 2);
+    assert.equal(addBody.quantityAfter, 5);
+    assert.ok(addBody.undo);
+    const updated = db.prepare("SELECT stock_count FROM spirits WHERE id=?").get(spirit.id) as { stock_count: number };
+    assert.equal(updated.stock_count, 5);
+
+    // Undo cleanly restores stock back to 2
+    undoScanSessionMutation(addBody.undo!);
+    const restored = db.prepare("SELECT stock_count FROM spirits WHERE id=?").get(spirit.id) as { stock_count: number };
+    assert.equal(restored.stock_count, 2);
+  } finally {
+    cleanup();
+  }
+});
+
